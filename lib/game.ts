@@ -164,6 +164,7 @@ export class Game {
   projSpeed = 1; // 팔찌: 투사체 속도 배율
   revives = 0; // 부활의 티라미수: 남은 부활 횟수
   reviveTaken = false; // 부활은 한 판에 딱 1회만 등장(획득 후 재등장 금지)
+  pickup = 20; // 자기장 코어: 경험치 젬 회수 반경(px)
   invuln = 0;
   x = WORLD.w / 2;
   y = WORLD.h / 2;
@@ -654,6 +655,9 @@ export class Game {
     if (this.projSpeed < 2)
       add('bracer', '팔찌', '화력 강화', 'bracer', 0,
         (r) => 0.1 * RMULT[r], (v) => `투사체 속도 +${pct(v)}%`);
+    if (this.pickup < 120)
+      add('pickup', '자기장 코어', '성장 강화', 'pickup', 0,
+        (r) => 12 * RMULT[r], (v) => `경험치 회수 반경 +${Math.round(v)} (자동 회수 아님)`);
     if (!this.reviveTaken)
       add('revive', '부활의 티라미수', '생존 강화', 'revive', 1,
         () => 1, () => `사망 시 1회 부활 (체력 50%·주변 정리) · 한 판에 1회`);
@@ -742,6 +746,7 @@ export class Game {
     else if (id === 'lifesteal') this.lifesteal = Math.min(3, this.lifesteal + 1);
     else if (id === 'xp') this.xpBonus = Math.min(2, this.xpBonus + v);
     else if (id === 'bracer') this.projSpeed = Math.min(2, this.projSpeed + v);
+    else if (id === 'pickup') this.pickup = Math.min(120, this.pickup + v);
     else if (id === 'revive') {
       this.revives += 1;
       this.reviveTaken = true; // 획득 표시 → 이후 업그레이드 후보에서 영구 제외
@@ -1265,10 +1270,10 @@ export class Game {
       return !(cx.t > cx.turn && Math.hypot(cx.x - this.x, cx.y - this.y) < 24);
     });
     let gained = 0;
-    // 경험치 젬: 자동으로 빨려오지 않고, 플레이어가 직접 다가가야 회수된다.
+    // 경험치 젬: 자동으로 빨려오지 않고, 플레이어가 직접 회수 반경(자기장 코어로 확장) 안에 들어와야 회수된다.
     this.gems = this.gems.filter((g) => {
       g.age += dt;
-      if (Math.hypot(g.x - this.x, g.y - this.y) < 20) {
+      if (Math.hypot(g.x - this.x, g.y - this.y) < this.pickup) {
         gained += g.value;
         return false;
       }

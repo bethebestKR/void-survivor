@@ -32,6 +32,7 @@ import {
   Plus,
   FastForward,
   HeartPulse,
+  Magnet,
 } from 'lucide-react';
 import {
   Dialog,
@@ -88,6 +89,7 @@ const icons: Record<string, typeof Target> = {
   fire: Wand2,
   bracer: FastForward,
   revive: HeartPulse,
+  pickup: Magnet,
 };
 type ScoreRow = {
   id: number;
