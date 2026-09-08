@@ -25,6 +25,13 @@ import {
   Bomb,
   CircleDot,
   ScrollText,
+  Axe,
+  Wand2,
+  Waves,
+  CircleDashed,
+  Plus,
+  FastForward,
+  HeartPulse,
 } from 'lucide-react';
 import {
   Dialog,
@@ -43,6 +50,15 @@ const formatTime = (s: number) =>
     .padStart(2, '0')}`;
 // 패치노트: 최신 항목을 맨 위에 추가한다.
 const PATCH_NOTES: { date: string; title: string; items: string[] }[] = [
+  {
+    date: '2026-09-08',
+    title: '시즌 2 시작',
+    items: [
+      '시즌 2가 시작되었습니다 — 랭킹이 초기화됩니다.',
+      '경험치가 더 이상 자동으로 획득되지 않습니다 — 직접 다가가 주우세요.',
+      '새로운 무기 · 새로운 적 · 새로운 특성이 추가되었습니다.',
+    ],
+  },
   {
     date: '2026-09-08',
     title: '버그 수정',
@@ -65,6 +81,13 @@ const icons: Record<string, typeof Target> = {
   xp: Sparkles,
   bazooka: Bomb,
   mine: CircleDot,
+  garlic: CircleDashed,
+  santa: Waves,
+  axe: Axe,
+  cross: Plus,
+  fire: Wand2,
+  bracer: FastForward,
+  revive: HeartPulse,
 };
 type ScoreRow = {
   id: number;
@@ -919,12 +942,12 @@ export default function Home() {
         }}
       >
         <DialogContent showCloseButton={false} className="game-dialog ranking-dialog">
-          <div className="dialog-eyebrow">생존 기록 · 리더보드</div>
+          <div className="dialog-eyebrow">시즌 2 · 리더보드</div>
           <DialogTitle className="dialog-title">
             <Trophy size={22} /> 생존자 랭킹
           </DialogTitle>
           <DialogDescription>
-            가장 오래 버틴 생존자들의 기록입니다.
+            시즌 2 · 가장 오래 버틴 생존자들의 기록입니다.
           </DialogDescription>
           {rankLoading ? (
             <p className="rank-status">불러오는 중…</p>
@@ -971,6 +994,13 @@ export default function Home() {
               <div className="hof-body">
                 <strong className="hof-name">통킴</strong>
                 <span className="hof-title">처음으로 끝까지 간자.</span>
+              </div>
+            </li>
+            <li className="hof-entry">
+              <Crown className="hof-crown" size={30} />
+              <div className="hof-body">
+                <strong className="hof-name">통킴</strong>
+                <span className="hof-title">시즌 1의 최강자</span>
               </div>
             </li>
           </ul>

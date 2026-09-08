@@ -87,6 +87,43 @@ export function render(
     ctx.fillRect(-3, -3, 6, 6);
     ctx.restore();
   }
+  // 성수 장판: 바닥에 번지는 반투명 웅덩이(사라질수록 옅어짐).
+  for (const p of g.pools) {
+    const fade = Math.min(1, p.t / 0.6);
+    ctx.fillStyle = `rgba(127,200,230,${0.12 * fade})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(150,214,240,${0.4 * fade})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * (0.8 + 0.2 * Math.sin(ambient * 5 + p.x)), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // 자석 아이템: 회수하면 땅의 경험치를 전부 수집. U자 자석 모양.
+  for (const mg of g.magnets) {
+    const bob = Math.sin(ambient * 3 + mg.x) * 3;
+    ctx.save();
+    ctx.translate(mg.x, mg.y + bob);
+    const pulse = 0.5 + 0.5 * Math.sin(ambient * 4 + mg.x);
+    ctx.shadowBlur = 14 + pulse * 10;
+    ctx.shadowColor = '#7fc8ff';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#5aa9e6';
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, Math.PI, Math.PI * 2, true);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#e0e8ee';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-9, 0);
+    ctx.lineTo(-9, 5);
+    ctx.moveTo(9, 0);
+    ctx.lineTo(9, 5);
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const cr of g.crates) {
     const bob = Math.sin(ambient * 3 + cr.x) * 3;
     ctx.save();
@@ -180,6 +217,9 @@ export function render(
           '#c98fe0',
           '#e0d060',
           '#7fd0c0',
+          '#a9d15f', // 7 분열체
+          '#6fe0a8', // 8 치유
+          '#e8823f', // 9 자폭충
         ][e.type];
     // 보스는 특성별 색으로 구분(0 포격 · 1 돌진 · 2 소환 · 3 노바).
     if (e.type === 3 && !e.flash)
@@ -235,6 +275,28 @@ export function render(
         ctx.stroke();
       }
     }
+    // 치유 군체: 초록빛 회복 오라 + 십자 표식.
+    if (e.type === 8) {
+      const p = 0.4 + 0.3 * Math.sin(ambient * 4 + e.id);
+      ctx.strokeStyle = `rgba(111,224,168,${p})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#d7ffe8';
+      ctx.fillRect(e.x - 1, e.y - 5, 2, 10);
+      ctx.fillRect(e.x - 5, e.y - 1, 10, 2);
+    }
+    // 자폭충: 붉은 도화선 경고 링(가까울수록 빠르게 깜빡).
+    if (e.type === 9) {
+      const near = Math.hypot(e.x - g.x, e.y - g.y) < 140;
+      const p = 0.5 + 0.5 * Math.sin(ambient * (near ? 26 : 10) + e.id);
+      ctx.strokeStyle = `rgba(232,130,63,${0.3 + p * 0.6})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r + 5 + p * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   for (const b of g.bullets) {
     ctx.strokeStyle = b.color;
@@ -244,6 +306,19 @@ export function render(
     ctx.moveTo(b.x - b.vx * 0.017, b.y - b.vy * 0.017);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
+  }
+  // 부메랑 십자가: 회전하는 십자 표식.
+  for (const cx of g.crosses) {
+    ctx.save();
+    ctx.translate(cx.x, cx.y);
+    ctx.rotate(cx.t * 14);
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = '#f0d98a';
+    ctx.fillStyle = '#f0d98a';
+    ctx.fillRect(-3, -cx.r, 6, cx.r * 2);
+    ctx.fillRect(-cx.r, -3, cx.r * 2, 6);
+    ctx.restore();
+    ctx.shadowBlur = 0;
   }
   if (g.weapons.orbit) {
     ctx.strokeStyle = '#89ceae20';
@@ -275,6 +350,20 @@ export function render(
     ctx.fillStyle = '#d6c8ff';
     ctx.fillRect(-4, -4, 8, 8);
     ctx.restore();
+  }
+  // 마늘 오라: 몸 주위 반경의 반투명 원(레벨에 따라 확장).
+  if (g.weapons.garlic) {
+    const gr = 74 + g.weapons.garlic * 12;
+    const pulse = 0.5 + 0.5 * Math.sin(ambient * 4);
+    ctx.fillStyle = `rgba(223,230,200,${0.06 + pulse * 0.04})`;
+    ctx.beginPath();
+    ctx.arc(g.x, g.y, gr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(223,230,200,${0.18 + pulse * 0.12})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(g.x, g.y, gr, 0, Math.PI * 2);
+    ctx.stroke();
   }
   ctx.save();
   ctx.translate(g.x, g.y);

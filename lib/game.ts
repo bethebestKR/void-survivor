@@ -5,7 +5,12 @@ export type WeaponId =
   | 'drone'
   | 'orbit'
   | 'bazooka'
-  | 'mine';
+  | 'mine'
+  | 'garlic'
+  | 'santa'
+  | 'axe'
+  | 'cross'
+  | 'fire';
 export type Phase = 'menu' | 'playing' | 'paused' | 'upgrade' | 'dead';
 export type Enemy = {
   id: number;
@@ -18,10 +23,12 @@ export type Enemy = {
   type: number;
   flash: number;
   touch: number;
-  charge: number; // 점프형/포격형/보스: 다음 특수 행동까지 남은 충전 시간
+  charge: number; // 점프형/포격형/보스/치유: 다음 특수 행동까지 남은 충전 시간
   dvx: number; // 점프형/돌진 보스: 돌진 속도 X
   dvy: number; // 점프형/돌진 보스: 돌진 속도 Y
   variant?: number; // 보스 특성: 0 포격 · 1 돌진 · 2 소환 · 3 노바
+  burn?: number; // 화염봉 화상: 남은 지속 시간(초)
+  burnDps?: number; // 화상 초당 피해
 };
 export type Bullet = {
   x: number;
@@ -39,7 +46,24 @@ export type Bullet = {
   // 총구와 몸 사이에 겹쳐 붙은 적도 맞게 한다. 연출용 좌표(x,y)는 총구 그대로.
   sx?: number;
   sy?: number;
+  burn?: number; // 명중 시 부여할 화상 초당 피해(화염봉)
 };
+// 성수 장판: 바닥에 잠시 남아 안에 들어온 적을 지속 피해.
+export type Pool = { x: number; y: number; t: number; max: number; r: number; dps: number };
+// 부메랑 십자가: 날아갔다 플레이어에게 돌아오는 관통 투사체.
+export type Cross = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  t: number; // 경과 시간
+  turn: number; // 되돌아오기 시작하는 시점(초)
+  damage: number;
+  r: number;
+  hit: Set<number>;
+};
+// 자석 아이템: 회수하면 땅에 떨어진 경험치를 전부 수집.
+export type Magnet = { x: number; y: number; age: number };
 export type Gem = { x: number; y: number; value: number; age: number };
 export type Crate = { x: number; y: number; age: number };
 export type Particle = {
@@ -82,6 +106,8 @@ export const RARITIES = [
 ];
 const RMULT = [1, 1.8, 3, 4.5];
 export const WORLD = { w: 3600, h: 2600 };
+// 최종 붕괴(불사 군체 폭주) 발동 시각. 이 시점부터 사실상 생존 불가.
+export const FINALE_AT = 480;
 export const WEAPONS: Record<
   WeaponId,
   { name: string; short: string; color: string }
@@ -93,6 +119,11 @@ export const WEAPONS: Record<
   orbit: { name: '궤도 절단기', short: 'O-03', color: '#96ebc4' },
   bazooka: { name: '광역 바주카', short: 'BZ-6', color: '#f2a65a' },
   mine: { name: '점착 지뢰', short: 'MN-4', color: '#e0687a' },
+  garlic: { name: '마늘 오라', short: 'GA-1', color: '#dfe6c8' },
+  santa: { name: '성수 살포기', short: 'SW-2', color: '#7fc8e6' },
+  axe: { name: '회전 도끼', short: 'AX-4', color: '#c9b08a' },
+  cross: { name: '부메랑 십자', short: 'CR-7', color: '#f0d98a' },
+  fire: { name: '화염봉', short: 'FW-3', color: '#f2803a' },
 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function segmentDistance(
@@ -130,6 +161,9 @@ export class Game {
   critMult = 2;
   lifesteal = 0;
   xpBonus = 0;
+  projSpeed = 1; // 팔찌: 투사체 속도 배율
+  revives = 0; // 부활의 티라미수: 남은 부활 횟수
+  reviveTaken = false; // 부활은 한 판에 딱 1회만 등장(획득 후 재등장 금지)
   invuln = 0;
   x = WORLD.w / 2;
   y = WORLD.h / 2;
@@ -140,6 +174,10 @@ export class Game {
   crates: Crate[] = [];
   mines: Mine[] = [];
   shells: Shell[] = [];
+  pools: Pool[] = []; // 성수 장판
+  crosses: Cross[] = []; // 부메랑 십자가
+  magnets: Magnet[] = []; // 경험치 전체 수집 아이템
+  spawnQueue: Enemy[] = []; // 분열체 등 hit() 중 생성된 적 — update 말미에 합류
   particles: Particle[] = [];
   choices: Upgrade[] = [];
   weapons: Partial<Record<WeaponId, number>> = { rifle: 1 };
@@ -151,7 +189,13 @@ export class Game {
     orbit: 0,
     bazooka: 0,
     mine: 0,
+    garlic: 0,
+    santa: 0,
+    axe: 0,
+    cross: 0,
+    fire: 0,
   };
+  magnetSpawn = 60; // 자석 아이템 낙하 타이머(약 1분 간격)
   spawn = 0;
   bossAt = 30;
   bossCount = 0; // 소환된 보스 수 — 특성을 순환시키는 데 사용
@@ -209,16 +253,22 @@ export class Game {
       x = clamp(this.x - Math.cos(a) * radius, 45, WORLD.w - 45);
       y = clamp(this.y - Math.sin(a) * radius, 45, WORLD.h - 45);
     }
-    // 유형 선택: 보스(3)/거미(4)/점프형(5)/포격형(6)/일반(0~2, 시간에 따라 상위 비중↑)
+    // 유형 선택: 보스(3)/거미(4)/점프형(5)/포격형(6)/자폭충(9)/분열체(7)/치유(8)/일반(0~2)
     const rr = this.random();
     let t: number;
     if (boss) t = 3;
-    else if (this.time > 25 && rr < 0.12)
+    else if (this.time > 25 && rr < 0.1)
       t = 4; // 거미: 체력 낮고 아주 빠르게 달려든다
-    else if (this.time > 35 && rr < 0.2)
+    else if (this.time > 45 && rr < 0.18)
+      t = 9; // 자폭충: 빠르게 접근 후 폭발
+    else if (this.time > 35 && rr < 0.26)
       t = 5; // 점프형: 멈춰 있다 갑자기 돌진
-    else if (this.time > 50 && rr < 0.28)
+    else if (this.time > 60 && rr < 0.33)
+      t = 7; // 분열체: 죽으면 소형 개체로 분열
+    else if (this.time > 50 && rr < 0.4)
       t = 6; // 포격형: 원거리에서 곡사 포격
+    else if (this.time > 90 && rr < 0.45)
+      t = 8; // 치유 군체: 주변 적 체력 회복
     else {
       const r2 = this.random();
       t =
@@ -228,11 +278,12 @@ export class Game {
             ? 1
             : 0;
     }
-    // 11분(660초) 최종 붕괴: 플레이어에게 달라붙는 극강·초고속 군체만 등장.
-    const finale = !boss && this.time >= 660;
-    if (finale) t = this.random() < 0.55 ? 4 : this.random() < 0.6 ? 1 : 0;
-    let hp = [20, 13, 75, 240, 8, 30, 45][t] * this.hpScale();
-    // 일반은 단계별 실속도, 거미는 초고속, 점프형은 돌진식(0), 포격형은 저속 유지, 보스는 기존×1.5.
+    // 8분(480초) 최종 붕괴: 플레이어에게 달라붙는 극강·초고속 군체만 등장.
+    const finale = !boss && this.time >= FINALE_AT;
+    if (finale) t = this.random() < 0.6 ? 4 : this.random() < 0.6 ? 1 : 0;
+    let hp = [20, 13, 75, 240, 8, 30, 45, 22, 40, 14][t] * this.hpScale();
+    // 일반은 단계별 실속도, 거미는 초고속, 점프형은 돌진식(0), 포격형은 저속 유지,
+    // 치유는 저속 후열, 자폭충은 빠른 돌입, 분열체·기타는 기본 속도.
     const base = this.stepSpeed();
     let speed =
       t === 3
@@ -243,19 +294,22 @@ export class Game {
             ? 0
             : t === 6
               ? base * 0.55
-              : base;
+              : t === 8
+                ? base * 0.7
+                : t === 9
+                  ? base * 1.2
+                  : base;
     if (finale) {
-      // 상한을 뚫고 시간이 지날수록 더 빠르고 강하게 — 사실상 회피 불가.
-      // 붕괴 진입 후 매 초 체력 2배: 순식간에 불사가 되어 회복 자체를 봉쇄한다.
-      // (지수 상한 60초로 무한대 방지 — 몇 초면 이미 처치 불가)
-      hp *= 1.6 * Math.pow(2, Math.min(this.time - 660, 60));
-      speed = Math.max(speed, 640) + (this.time - 660) * 4;
+      // 불사: 체력을 무한대로 설정해 어떤 화력으로도 처치 불가.
+      // 초고속으로 계속 가속하며 대량으로 쏟아져 사실상 회피·생존 불가.
+      hp = Infinity;
+      speed = Math.max(speed, 720) + (this.time - FINALE_AT) * 6;
     }
     this.enemies.push({
       id: this.nextId++,
       x,
       y,
-      r: [14, 10, 24, 42, 9, 16, 20][t],
+      r: [14, 10, 24, 42, 9, 16, 20, 15, 13, 12][t],
       hp,
       maxHp: hp,
       speed,
@@ -267,9 +321,11 @@ export class Game {
           ? 0.9 + this.random() * 0.6
           : t === 6
             ? 2 + this.random() * 2
-            : boss
-              ? 1.8 // 보스: 소환 후 첫 특수 행동까지의 유예
-              : 0,
+            : t === 8
+              ? 1.5 + this.random() // 치유: 첫 치유까지의 유예
+              : boss
+                ? 1.8 // 보스: 소환 후 첫 특수 행동까지의 유예
+                : 0,
       dvx: 0,
       dvy: 0,
       // 보스마다 특성을 순환 배정(0 포격 · 1 돌진 · 2 소환 · 3 노바).
@@ -408,9 +464,9 @@ export class Game {
         value:
           e.type === 3
             ? 30
-            : e.type === 2 || e.type === 6
+            : e.type === 2 || e.type === 6 || e.type === 8
               ? 3
-              : e.type === 5
+              : e.type === 5 || e.type === 9
                 ? 2
                 : 1,
         age: 0,
@@ -421,12 +477,58 @@ export class Game {
         e.type === 3 ? '#ff9984' : '#91b787',
         e.type === 3 ? 30 : 6,
       );
+      // 분열체: 죽으면 소형 거미(4)로 분열해 압박한다.
+      if (e.type === 7) this.splitInto(e);
       if (e.type === 3) {
         this.hp = Math.min(this.maxHp, this.hp + 10);
         this.lastEvent = '거대 개체 제거 · 체력 +10';
         this.sound('boss');
       } else if (this.random() < 0.12) this.sound('kill');
     }
+  }
+  // 분열체 사망 시 소형 개체 3마리 생성(재분열 방지 위해 거미형으로).
+  splitInto(e: Enemy) {
+    const childHp = Math.max(4, 8 * this.hpScale() * 0.5);
+    const base = this.stepSpeed();
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + this.random();
+      this.spawnQueue.push({
+        id: this.nextId++,
+        x: e.x + Math.cos(a) * 12,
+        y: e.y + Math.sin(a) * 12,
+        r: 9,
+        hp: childHp,
+        maxHp: childHp,
+        speed: Math.min(480, base * 1.7),
+        type: 4,
+        flash: 0,
+        touch: 0,
+        charge: 0,
+        dvx: 0,
+        dvy: 0,
+      });
+    }
+  }
+  // 치명타 피격 시 호출. 부활 잔여가 있으면 되살리고 false, 없으면 사망 처리 후 true.
+  onLethal(): boolean {
+    if (this.revives > 0) {
+      this.revives--;
+      this.hp = this.maxHp * 0.5;
+      this.invuln = 2.5;
+      // 즉사 방지: 주변 적을 정리한다(불사 군체는 제외 — 무한 체력).
+      for (const e of this.enemies)
+        if (e.hp !== Infinity && Math.hypot(e.x - this.x, e.y - this.y) < 170)
+          e.hp = 0;
+      this.burst(this.x, this.y, '#bff2d4', 30);
+      this.shake = 10;
+      this.lastEvent = '부활의 티라미수 — 생체 재구성';
+      this.sound('level');
+      return false;
+    }
+    this.hp = 0;
+    this.phase = 'dead';
+    this.sound('dead');
+    return true;
   }
   shoot(
     angle: number,
@@ -437,14 +539,16 @@ export class Game {
     pierce = 0,
     x = this.x,
     y = this.y,
+    burn = 0,
   ) {
+    const sp = speed * this.projSpeed; // 팔찌: 투사체 속도 배율
     this.bullets.push({
       // 연출: 총알은 총구(23px 앞)에서 나가는 것처럼 그린다. 근접 명중은 아래 sx/sy가
       // 몸 중심부터 판정하므로, 몸에 붙은 적도 조준 방향과 무관하게 맞는다.
       x: x + Math.cos(angle) * 23,
       y: y + Math.sin(angle) * 23,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
+      vx: Math.cos(angle) * sp,
+      vy: Math.sin(angle) * sp,
       life: 1.8,
       damage: damage * this.damage,
       r,
@@ -453,10 +557,12 @@ export class Game {
       hit: new Set(),
       sx: x,
       sy: y,
+      burn: burn || undefined,
     });
   }
   grantXp(value: number) {
-    this.xp += value * (1 + this.xpBonus);
+    // 기본 획득 경험치 1.1배(난이도 소폭 완화) × 신경 동기화 보너스.
+    this.xp += value * 1.1 * (1 + this.xpBonus);
     if (this.phase === 'playing' && this.xp >= this.needed) this.levelUp();
   }
   levelUp() {
@@ -545,6 +651,12 @@ export class Game {
     if (this.xpBonus < 2)
       add('xp', '신경 동기화', '성장 강화', 'xp', 0,
         (r) => 0.12 * RMULT[r], (v) => `획득 경험치 +${pct(v)}%`);
+    if (this.projSpeed < 2)
+      add('bracer', '팔찌', '화력 강화', 'bracer', 0,
+        (r) => 0.1 * RMULT[r], (v) => `투사체 속도 +${pct(v)}%`);
+    if (!this.reviveTaken)
+      add('revive', '부활의 티라미수', '생존 강화', 'revive', 1,
+        () => 1, () => `사망 시 1회 부활 (체력 50%·주변 정리) · 한 판에 1회`);
     return perks;
   }
   getChoices() {
@@ -557,6 +669,11 @@ export class Game {
       orbit: '회전하는 칼날이 주변의 적을 절단합니다.',
       bazooka: '착탄 지점에 광역 폭발을 일으킵니다 (넓은 범위·낮은 피해).',
       mine: '지나온 자리에 지뢰를 설치해 접근하는 적을 폭발시킵니다.',
+      garlic: '몸 주위에 지속 피해 오라를 두르고 적을 밀어냅니다.',
+      santa: '주기적으로 바닥에 성수 장판을 뿌려 지역을 태웁니다.',
+      axe: '고피해 도끼를 관통하도록 던집니다.',
+      cross: '날아갔다 되돌아오는 십자가를 던져 관통 타격합니다.',
+      fire: '무작위 적에게 큰 화염탄을 쏘아 관통·화상시킵니다.',
     };
     const pool: { id: string; weapon: boolean; roll: () => Upgrade }[] =
       this.statPerks().map((p) => ({
@@ -624,6 +741,11 @@ export class Game {
     else if (id === 'crit') this.crit = Math.min(1, this.crit + v);
     else if (id === 'lifesteal') this.lifesteal = Math.min(3, this.lifesteal + 1);
     else if (id === 'xp') this.xpBonus = Math.min(2, this.xpBonus + v);
+    else if (id === 'bracer') this.projSpeed = Math.min(2, this.projSpeed + v);
+    else if (id === 'revive') {
+      this.revives += 1;
+      this.reviveTaken = true; // 획득 표시 → 이후 업그레이드 후보에서 영구 제외
+    }
     this.choices = [];
     this.phase = 'playing';
     this.invuln = Math.max(this.invuln, 0.8);
@@ -643,11 +765,11 @@ export class Game {
     this.y = clamp(this.y + (dy / l) * this.speed * dt, 28, WORLD.h - 28);
     this.spawn -= dt;
     if (this.spawn <= 0) {
-      if (this.time >= 660) {
-        // 최종 붕괴: 초고속 대량 스폰으로 화면을 뒤덮는다.
-        this.spawn = 0.06;
-        const n = 8 + Math.floor((this.time - 660) / 4);
-        for (let i = 0; i < n && this.enemies.length < 600; i++)
+      if (this.time >= FINALE_AT) {
+        // 최종 붕괴: 불사 군체를 초고속·초대량으로 쏟아부어 화면을 뒤덮는다.
+        this.spawn = 0.045;
+        const n = 14 + Math.floor((this.time - FINALE_AT) / 2.5);
+        for (let i = 0; i < n && this.enemies.length < 750; i++)
           this.spawnEnemy(width, height);
       } else {
         this.spawn = Math.max(0.12, 0.95 - this.time * 0.004);
@@ -663,7 +785,7 @@ export class Game {
       this.sound('alert');
     }
     // 매 분 웨이브: 플레이어를 에워싸듯 다수를 순간 소환해 1분 주기 위기를 만든다.
-    if (this.time >= this.waveAt && this.time < 660) {
+    if (this.time >= this.waveAt && this.time < FINALE_AT) {
       const minute = Math.round(this.waveAt / 60);
       const burst = 20 + minute * 8;
       for (let i = 0; i < burst && this.enemies.length < 340; i++)
@@ -672,10 +794,24 @@ export class Game {
       this.lastEvent = `⚠ 무리 습격 — ${minute}분 웨이브`;
       this.sound('alert');
     }
-    if (this.time >= 660 && !this.finaleWarned) {
+    if (this.time >= FINALE_AT && !this.finaleWarned) {
       this.finaleWarned = true;
-      this.lastEvent = '☠ 최종 붕괴 — 군체 폭주. 살아남을 수 없다.';
+      this.lastEvent = '☠ 최종 붕괴 — 불사 군체 폭주. 살아남을 수 없다.';
       this.sound('alert');
+    }
+    // 자석 아이템: 약 1분마다 낮은 확률로 플레이어 근처에 낙하(경험치 전체 수집).
+    this.magnetSpawn -= dt;
+    if (this.magnetSpawn <= 0) {
+      this.magnetSpawn = 60;
+      if (this.magnets.length < 2 && this.random() < 0.75) {
+        const ma = this.random() * Math.PI * 2,
+          md = 180 + this.random() * 240;
+        this.magnets.push({
+          x: clamp(this.x + Math.cos(ma) * md, 60, WORLD.w - 60),
+          y: clamp(this.y + Math.sin(ma) * md, 60, WORLD.h - 60),
+          age: 0,
+        });
+      } else this.magnetSpawn = 12; // 이번엔 안 떨궜으면 곧 재시도
     }
     this.crateSpawn -= dt;
     if (this.crateSpawn <= 0 && this.crates.length < 3) {
@@ -792,11 +928,118 @@ export class Game {
       if (this.mines.length < 10 + mine * 3)
         this.mines.push({ x: this.x, y: this.y, arm: 0.35, level: mine });
     }
+    // 마늘 오라: 몸 주위 반경 안의 적에게 지속 피해 + 넉백(보스 제외).
+    const garlic = this.weapons.garlic;
+    if (garlic && this.cooldowns.garlic <= 0) {
+      this.cooldowns.garlic = 0.55 / this.rate;
+      const gr = 74 + garlic * 12;
+      const gd = (6 + garlic * 4) * this.damage;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const d = Math.hypot(e.x - this.x, e.y - this.y);
+        if (d < gr + e.r) {
+          this.hit(e, gd);
+          if (e.type !== 3) {
+            e.x += ((e.x - this.x) / (d || 1)) * 14;
+            e.y += ((e.y - this.y) / (d || 1)) * 14;
+          }
+        }
+      }
+    }
+    // 성수 살포기: 무작위 적(없으면 근처) 위치에 지속 피해 장판을 뿌린다.
+    const santa = this.weapons.santa;
+    if (santa && this.cooldowns.santa <= 0) {
+      this.cooldowns.santa = 2.2 / (this.rate * (1 + santa * 0.08));
+      const count = 1 + Math.floor(santa / 2);
+      for (let i = 0; i < count; i++) {
+        const target = this.enemies.length
+          ? this.enemies[Math.floor(this.random() * this.enemies.length)]
+          : null;
+        const px = target
+          ? target.x + (this.random() - 0.5) * 40
+          : this.x + (this.random() - 0.5) * 200;
+        const py = target
+          ? target.y + (this.random() - 0.5) * 40
+          : this.y + (this.random() - 0.5) * 200;
+        this.pools.push({
+          x: clamp(px, 20, WORLD.w - 20),
+          y: clamp(py, 20, WORLD.h - 20),
+          t: 3,
+          max: 3,
+          r: 48 + santa * 6,
+          dps: (8 + santa * 4) * this.damage,
+        });
+      }
+    }
+    // 회전 도끼: 고피해 관통 투사체를 조준 방향으로 던진다.
+    const axe = this.weapons.axe;
+    if (axe && this.cooldowns.axe <= 0) {
+      this.cooldowns.axe = 1.5 / (this.rate * (1 + axe * 0.1));
+      const count = 1 + Math.floor(axe / 2);
+      for (let i = 0; i < count; i++)
+        this.shoot(
+          this.angle + (i - (count - 1) / 2) * 0.14,
+          520,
+          30 + axe * 12,
+          WEAPONS.axe.color,
+          7,
+          2 + axe,
+        );
+    }
+    // 부메랑 십자가: 날아갔다 되돌아오는 관통 투사체.
+    const cross = this.weapons.cross;
+    if (cross && this.cooldowns.cross <= 0) {
+      this.cooldowns.cross = 1.4 / (this.rate * (1 + cross * 0.08));
+      const count = 1 + Math.floor(cross / 2);
+      for (let i = 0; i < count; i++) {
+        const ang = this.angle + (i - (count - 1) / 2) * 0.3;
+        const sp = 430 * this.projSpeed;
+        this.crosses.push({
+          x: this.x,
+          y: this.y,
+          vx: Math.cos(ang) * sp,
+          vy: Math.sin(ang) * sp,
+          t: 0,
+          turn: 0.5,
+          damage: (16 + cross * 7) * this.damage,
+          r: 12,
+          hit: new Set(),
+        });
+      }
+    }
+    // 화염봉: 무작위 적에게 관통 화염탄 발사(명중 시 화상 도트).
+    const fire = this.weapons.fire;
+    if (fire && this.cooldowns.fire <= 0) {
+      this.cooldowns.fire = 1.6 / (this.rate * (1 + fire * 0.09));
+      const shots = 1 + Math.floor(fire / 2);
+      for (let i = 0; i < shots && this.enemies.length; i++) {
+        const target =
+          this.enemies[Math.floor(this.random() * this.enemies.length)];
+        const ang = Math.atan2(target.y - this.y, target.x - this.x);
+        this.shoot(
+          ang,
+          360,
+          10 + fire * 5,
+          WEAPONS.fire.color,
+          6,
+          2 + fire,
+          this.x,
+          this.y,
+          (5 + fire * 3) * this.damage,
+        );
+      }
+    }
     const grid = new Map<string, Enemy[]>();
     const summoned: Enemy[] = []; // 소환 보스가 만든 적 — 순회 후 일괄 추가
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       e.flash = Math.max(0, e.flash - dt);
+      // 화염봉 화상: 남은 시간 동안 초당 피해(도트).
+      if (e.burn && e.burn > 0) {
+        e.burn -= dt;
+        this.hit(e, (e.burnDps ?? 0) * dt);
+        if (e.hp <= 0) continue;
+      }
       if (e.type === 3) {
         this.updateBoss(e, dt, summoned);
       } else if (e.type === 5) {
@@ -840,6 +1083,37 @@ export class Game {
             damage: 38 + this.time * 0.05, // 고데미지(장갑은 착탄 시 적용)
           });
         }
+      } else if (e.type === 8) {
+        // 치유 군체: 저속으로 접근하며 주기적으로 주변 적 체력을 회복.
+        const a = Math.atan2(this.y - e.y, this.x - e.x);
+        e.x += Math.cos(a) * e.speed * dt;
+        e.y += Math.sin(a) * e.speed * dt;
+        if ((e.charge -= dt) <= 0) {
+          e.charge = 1.6;
+          for (const o of this.enemies) {
+            if (o.hp <= 0 || o === e) continue;
+            if (Math.hypot(o.x - e.x, o.y - e.y) < 170)
+              o.hp = Math.min(o.maxHp, o.hp + o.maxHp * 0.1);
+          }
+          this.burst(e.x, e.y, '#7be0a0', 8);
+        }
+      } else if (e.type === 9) {
+        // 자폭충: 빠르게 접근하다 근접하면 폭발(광역 피해 후 사망).
+        const a = Math.atan2(this.y - e.y, this.x - e.x);
+        e.x += Math.cos(a) * e.speed * dt;
+        e.y += Math.sin(a) * e.speed * dt;
+        const d = Math.hypot(this.x - e.x, this.y - e.y);
+        if (d < e.r + 24) {
+          e.hp = 0; // 자폭(젬 없음)
+          this.burst(e.x, e.y, '#ff8a4a', 26);
+          this.shake = Math.max(this.shake, 8);
+          this.sound('shotgun');
+          if (d < 92 && this.invuln <= 0) {
+            this.hp -= (24 + this.time * 0.05) * (1 - this.armor);
+            this.invuln = 0.7;
+            if (this.hp <= 0 && this.onLethal()) return;
+          }
+        }
       } else {
         const a = Math.atan2(this.y - e.y, this.x - e.x);
         e.x += Math.cos(a) * e.speed * dt;
@@ -850,26 +1124,28 @@ export class Game {
       if (bucket) bucket.push(e);
       else grid.set(key, [e]);
       if (
+        e.hp > 0 &&
         Math.hypot(e.x - this.x, e.y - this.y) < e.r + 14 &&
         this.invuln <= 0
       ) {
         this.hp -=
-          [12, 9, 22, 35, 8, 26, 10][e.type] *
+          [12, 9, 22, 35, 8, 26, 10, 12, 6, 8][e.type] *
+          // 최종 붕괴 군체는 접촉 피해가 폭증 — 스치기만 해도 치명적.
+          (this.time >= FINALE_AT ? 12 : 1) *
           (1 - this.armor) *
           (1 + this.time / 260);
         this.invuln = 0.7;
         this.shake = 7;
         this.burst(this.x, this.y, '#ee766b', 9);
         this.sound('hurt');
-        if (this.hp <= 0) {
-          this.hp = 0;
-          this.phase = 'dead';
-          this.sound('dead');
-          return;
-        }
+        if (this.hp <= 0 && this.onLethal()) return;
       }
     }
     if (summoned.length) this.enemies.push(...summoned);
+    if (this.spawnQueue.length) {
+      this.enemies.push(...this.spawnQueue);
+      this.spawnQueue = [];
+    }
     for (const b of this.bullets) {
       const nx = b.x + b.vx * dt,
         ny = b.y + b.vy * dt;
@@ -899,6 +1175,11 @@ export class Game {
               }
               b.hit.add(e.id);
               this.hit(e, b.damage);
+              // 화염봉: 명중 시 화상(2초) 부여.
+              if (b.burn && e.hp > 0) {
+                e.burn = 2;
+                e.burnDps = b.burn;
+              }
               if (b.pierce-- <= 0) {
                 b.life = 0;
                 break;
@@ -949,25 +1230,59 @@ export class Game {
         this.hp -= s.damage * (1 - this.armor);
         this.invuln = 0.6;
         this.sound('hurt');
-        if (this.hp <= 0) {
-          this.hp = 0;
-          this.phase = 'dead';
-          this.sound('dead');
-        }
+        if (this.hp <= 0) this.onLethal();
       }
       return false;
     });
+    // 성수 장판: 지속 시간 동안 안에 들어온 적에게 초당 피해.
+    this.pools = this.pools.filter((p) => {
+      p.t -= dt;
+      for (const e of this.enemies)
+        if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < p.r + e.r)
+          this.hit(e, p.dps * dt);
+      return p.t > 0;
+    });
+    // 부메랑 십자가: 전반엔 바깥으로, turn 이후엔 플레이어에게 되돌아온다. 관통 다중 타격.
+    this.crosses = this.crosses.filter((cx) => {
+      cx.t += dt;
+      if (cx.t > cx.turn) {
+        // 되돌아오기: 플레이어 방향으로 가속. 왕복하며 다시 맞도록 명중 기록을 비운다.
+        const a = Math.atan2(this.y - cx.y, this.x - cx.x);
+        const back = (430 + cx.t * 260) * this.projSpeed;
+        cx.vx += (Math.cos(a) * back - cx.vx) * Math.min(1, dt * 6);
+        cx.vy += (Math.sin(a) * back - cx.vy) * Math.min(1, dt * 6);
+        if (cx.hit.size && Math.floor(cx.t * 8) % 2 === 0) cx.hit.clear();
+      }
+      cx.x += cx.vx * dt;
+      cx.y += cx.vy * dt;
+      for (const e of this.enemies)
+        if (e.hp > 0 && !cx.hit.has(e.id) && Math.hypot(e.x - cx.x, e.y - cx.y) < e.r + cx.r) {
+          cx.hit.add(e.id);
+          this.hit(e, cx.damage);
+        }
+      // 되돌아온 뒤 플레이어에 가까워지면 회수(안전상 최대 4초).
+      if (cx.t > 4) return false;
+      return !(cx.t > cx.turn && Math.hypot(cx.x - this.x, cx.y - this.y) < 24);
+    });
     let gained = 0;
+    // 경험치 젬: 자동으로 빨려오지 않고, 플레이어가 직접 다가가야 회수된다.
     this.gems = this.gems.filter((g) => {
       g.age += dt;
-      const d = Math.hypot(g.x - this.x, g.y - this.y);
-      if (g.age > 0.25) {
-        const step = Math.min(d, (350 + g.age * 210) * dt);
-        g.x += ((this.x - g.x) / (d || 1)) * step;
-        g.y += ((this.y - g.y) / (d || 1)) * step;
-      }
-      if (d < 22) {
+      if (Math.hypot(g.x - this.x, g.y - this.y) < 20) {
         gained += g.value;
+        return false;
+      }
+      return true;
+    });
+    // 자석 아이템: 회수하면 땅에 떨어진 모든 젬을 즉시 수집.
+    this.magnets = this.magnets.filter((mg) => {
+      mg.age += dt;
+      if (this.phase === 'playing' && Math.hypot(mg.x - this.x, mg.y - this.y) < 28) {
+        for (const g of this.gems) gained += g.value;
+        this.gems = [];
+        this.burst(mg.x, mg.y, '#8fd0ff', 22);
+        this.lastEvent = '자석 회수 · 경험치 전체 수집';
+        this.sound('level');
         return false;
       }
       return true;
