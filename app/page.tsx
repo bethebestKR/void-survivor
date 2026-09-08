@@ -45,11 +45,8 @@ const formatTime = (s: number) =>
 const PATCH_NOTES: { date: string; title: string; items: string[] }[] = [
   {
     date: '2026-09-08',
-    title: '근접 사격 사각지대 수정',
-    items: [
-      '이속이 더 빠른 적이 몸에 붙었을 때 총알이 맞지 않던 문제 수정. 총알 명중 판정을 총구가 아닌 플레이어 중심에서부터 시작하도록 바꿔, 조준 방향과 무관하게 몸에 겹친 적도 명중합니다. (연출상 총알은 총구에서 그대로 발사)',
-      '시작 화면 오른쪽에 패치노트 패널 추가.',
-    ],
+    title: '버그 수정',
+    items: ['몸에 붙었을 때 총에 안 맞는 버그 수정'],
   },
 ];
 const icons: Record<string, typeof Target> = {
