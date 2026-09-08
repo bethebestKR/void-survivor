@@ -169,6 +169,19 @@ h1 {
 h1 span {
   color: #afc0b8;
 }
+.season-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 6px 14px;
+  border: 1px solid #6f8984;
+  border-radius: 999px;
+  background: #14201d99;
+  color: #bff2d4;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
 .intro {
   font-size: 16px;
   line-height: 1.9;

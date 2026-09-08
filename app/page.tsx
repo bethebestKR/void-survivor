@@ -592,6 +592,7 @@ export default function Home() {
                 <br />
                 <span>SURVIVOR</span>
               </h1>
+              <div className="season-badge">SEASON 2 · 시즌 2</div>
               <p className="intro">
                 구조 신호는 끊겼다.
                 <br />
