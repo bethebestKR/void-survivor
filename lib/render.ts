@@ -87,6 +87,34 @@ export function render(
     ctx.fillRect(-3, -3, 6, 6);
     ctx.restore();
   }
+  for (const cr of g.crates) {
+    const bob = Math.sin(ambient * 3 + cr.x) * 3;
+    ctx.save();
+    ctx.translate(cr.x, cr.y + bob);
+    ctx.fillStyle = '#0008';
+    ctx.beginPath();
+    ctx.ellipse(0, 16 - bob, 18, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const pulse = 0.5 + 0.5 * Math.sin(ambient * 4 + cr.x);
+    ctx.shadowBlur = 16 + pulse * 10;
+    ctx.shadowColor = '#ffd778';
+    ctx.fillStyle = '#c9a24a';
+    ctx.fillRect(-14, -14, 28, 28);
+    ctx.fillStyle = '#e8c778';
+    ctx.fillRect(-14, -14, 28, 8);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#3a2c10';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-14, -14, 28, 28);
+    ctx.fillStyle = '#2a2008';
+    ctx.fillRect(-3, -14, 6, 28);
+    ctx.fillStyle = `rgba(255,240,190,${0.4 + pulse * 0.5})`;
+    ctx.font = 'bold 15px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('✦', 0, 5);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  }
   for (const e of g.enemies) {
     if (
       e.x < c.x - 60 ||

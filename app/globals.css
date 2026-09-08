@@ -676,6 +676,143 @@ footer {
   font-family: monospace;
   color: #d4dac5;
 }
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #e8c778;
+  font-family: monospace;
+}
+.nick-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 18px;
+  max-width: 340px;
+}
+.nick-field label {
+  font: 11px monospace;
+  letter-spacing: 2px;
+  color: #98baa6;
+}
+.nick-field input {
+  background: #0f1a18;
+  border: 1px solid #3c5749;
+  border-radius: 4px;
+  padding: 12px 14px;
+  color: #e6efe2;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.nick-field input:focus {
+  border-color: #9fd3b3;
+}
+.nick-field input::placeholder {
+  color: #5f7a70;
+}
+.start-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ghost-button {
+  padding: 18px 22px;
+  background: transparent;
+  border: 1px solid #43604a;
+  color: #b9d3c1;
+  border-radius: 3px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+.ghost-button:hover {
+  border-color: #9fd3b3;
+  background: #182420;
+}
+.start-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: #7f9a89;
+}
+.game-dialog .start-actions {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+.game-dialog .start-actions .ghost-button {
+  justify-content: center;
+}
+.ranking-dialog {
+  max-width: 460px !important;
+}
+.rank-status {
+  text-align: center;
+  color: #9ab0a5;
+  font-size: 14px;
+  padding: 20px 0;
+}
+.rank-error {
+  color: #e0968a;
+}
+.rank-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 0;
+}
+.rank-list li {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #152220;
+  border: 1px solid #2c3f37;
+  border-radius: 4px;
+  font-size: 14px;
+  color: #cddcc9;
+}
+.rank-list li.me {
+  border-color: #c9a24a;
+  background: #241f13;
+}
+.rank-pos {
+  font-family: monospace;
+  color: #8fb49b;
+  font-weight: 700;
+  text-align: center;
+}
+.rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rank-meta {
+  font: 11px monospace;
+  color: #89a394;
+}
+.rank-time {
+  font-family: monospace;
+  color: #e2e7d3;
+  font-weight: 700;
+}
+.rank-empty {
+  display: block !important;
+  grid-template-columns: none !important;
+  text-align: center;
+  color: #89a394;
+  padding: 20px 0;
+}
 @media (max-height: 740px) and (min-width: 701px) {
   .start-screen {
     padding-top: 35px;

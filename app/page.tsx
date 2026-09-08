@@ -17,6 +17,10 @@ import {
   Rocket,
   Swords,
   Skull,
+  Focus,
+  Droplets,
+  Sparkles,
+  Trophy,
 } from 'lucide-react';
 import {
   Dialog,
@@ -44,6 +48,17 @@ const icons: Record<string, typeof Target> = {
   speed: Rocket,
   health: Heart,
   armor: Shield,
+  crit: Focus,
+  lifesteal: Droplets,
+  xp: Sparkles,
+};
+type ScoreRow = {
+  id: number;
+  name: string;
+  seconds: number;
+  kills: number;
+  level: number;
+  created_at: number;
 };
 type ModelContext = {
   registerTool: (
@@ -63,6 +78,8 @@ export default function Home() {
     sound = useRef<Sound | null>(null),
     keys = useRef(new Set<string>()),
     pointer = useRef({ x: 0, y: 0, active: false });
+  const nameRef = useRef(''),
+    submitted = useRef(false);
   const viewRange = useRef(1);
   const [range, setRange] = useState(100);
   const changeRange = (value: number) => {
@@ -78,10 +95,41 @@ export default function Home() {
     [muted, setMuted] = useState(false),
     [best, setBest] = useState(0),
     [event, setEvent] = useState('');
+  const [nickname, setNickname] = useState(''),
+    [rankOpen, setRankOpen] = useState(false),
+    [ranks, setRanks] = useState<ScoreRow[] | null>(null),
+    [rankLoading, setRankLoading] = useState(false),
+    [rankError, setRankError] = useState(''),
+    [myRank, setMyRank] = useState<number | null>(null);
+  const loadRanks = async () => {
+    setRankLoading(true);
+    setRankError('');
+    try {
+      const res = await fetch('/api/ranking');
+      const data = (await res.json()) as { scores?: ScoreRow[]; error?: string };
+      if (!res.ok) throw new Error(data.error || '랭킹을 불러오지 못했습니다.');
+      setRanks(data.scores || []);
+    } catch (e) {
+      setRankError((e as Error).message);
+    } finally {
+      setRankLoading(false);
+    }
+  };
+  const openRanking = () => {
+    setRankOpen(true);
+    void loadRanks();
+  };
   const sync = () => {
     if (game.current) setView(game.current.snapshot());
   };
   const start = () => {
+    const name = nickname.trim() || '익명 생존자';
+    nameRef.current = name;
+    submitted.current = false;
+    setMyRank(null);
+    try {
+      localStorage.setItem('void-survivor-name', name);
+    } catch {}
     sound.current?.unlock();
     const g = new Game();
     g.sound = sound.current?.play || (() => {});
@@ -124,6 +172,8 @@ export default function Home() {
     try {
       savedBest = Number(localStorage.getItem('void-survivor-best')) || 0;
       setBest(savedBest);
+      const savedName = localStorage.getItem('void-survivor-name');
+      if (savedName) setNickname(savedName);
       const savedRange = Number(localStorage.getItem('void-survivor-view'));
       if (savedRange >= 80 && savedRange <= 200) {
         viewRange.current = savedRange / 100;
@@ -264,7 +314,37 @@ export default function Home() {
             localStorage.setItem('void-survivor-best', String(savedBest));
           } catch {}
         }
+        if (g.phase === 'dead' && !submitted.current) {
+          submitted.current = true;
+          fetch('/api/ranking', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name: nameRef.current,
+              seconds: g.time,
+              kills: g.kills,
+              level: g.level,
+            }),
+          })
+            .then(
+              (r) =>
+                r.json() as Promise<{
+                  scores?: ScoreRow[];
+                  rank?: number | null;
+                }>,
+            )
+            .then((d) => {
+              if (d.scores) {
+                setRanks(d.scores);
+                setMyRank(d.rank ?? null);
+              }
+            })
+            .catch(() => {});
+        }
       }
+      if ((g.phase === 'playing' || g.phase === 'upgrade') && !s.muted)
+        s.startMusic();
+      else s.stopMusic();
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -415,9 +495,33 @@ export default function Home() {
                 <br />
                 남은 건 탄약과, 당신뿐.
               </p>
-              <button className="start-button" onClick={start}>
-                생존 시작 <ArrowUpRight size={22} />
-              </button>
+              <div className="nick-field">
+                <label htmlFor="nick">생존자 식별 코드</label>
+                <input
+                  id="nick"
+                  type="text"
+                  value={nickname}
+                  maxLength={16}
+                  placeholder="닉네임 입력"
+                  autoComplete="off"
+                  onChange={(e) => setNickname(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && nickname.trim()) start();
+                  }}
+                />
+              </div>
+              <div className="start-actions">
+                <button
+                  className="start-button"
+                  onClick={start}
+                  disabled={!nickname.trim()}
+                >
+                  생존 시작 <ArrowUpRight size={22} />
+                </button>
+                <button className="ghost-button" onClick={openRanking}>
+                  <Trophy size={18} /> 랭킹 보기
+                </button>
+              </div>
               <div className="controls">
                 <div>
                   <kbd>W</kbd>
@@ -532,7 +636,7 @@ export default function Home() {
             </div>
             <div className="threat">
               위협 단계 <strong>{view.tier.toString().padStart(2, '0')}</strong>
-              <span>다음 거대 개체 {60 - Math.floor(view.time % 60)}초</span>
+              <span>다음 거대 개체 {30 - Math.floor(view.time % 30)}초</span>
             </div>
             {event && (
               <div className="event-toast" role="status">
@@ -644,12 +748,61 @@ export default function Home() {
               <p className="record-line">
                 이 기기 최고 기록{' '}
                 <strong>{formatTime(Math.max(best, view.time))}</strong>
+                {myRank && (
+                  <span className="rank-badge">
+                    <Trophy size={13} /> 전체 {myRank}위
+                  </span>
+                )}
               </p>
-              <button className="start-button" onClick={start}>
-                다시 도전 <RotateCcw size={18} />
-              </button>
+              <div className="start-actions">
+                <button className="start-button" onClick={start}>
+                  다시 도전 <RotateCcw size={18} />
+                </button>
+                <button className="ghost-button" onClick={openRanking}>
+                  <Trophy size={18} /> 랭킹 보기
+                </button>
+              </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={rankOpen}
+        onOpenChange={(open) => {
+          if (!open) setRankOpen(false);
+        }}
+      >
+        <DialogContent showCloseButton={false} className="game-dialog ranking-dialog">
+          <div className="dialog-eyebrow">명예의 전당 · 생존 기록</div>
+          <DialogTitle className="dialog-title">
+            <Trophy size={22} /> 생존자 랭킹
+          </DialogTitle>
+          <DialogDescription>
+            가장 오래 버틴 생존자들의 기록입니다.
+          </DialogDescription>
+          {rankLoading ? (
+            <p className="rank-status">불러오는 중…</p>
+          ) : rankError ? (
+            <p className="rank-status rank-error">{rankError}</p>
+          ) : (
+            <ol className="rank-list">
+              {ranks && ranks.length > 0 ? (
+                ranks.map((s, i) => (
+                  <li key={s.id} className={myRank === i + 1 ? 'me' : ''}>
+                    <span className="rank-pos">{i + 1}</span>
+                    <span className="rank-name">{s.name}</span>
+                    <span className="rank-meta">Lv.{s.level}</span>
+                    <span className="rank-time">{formatTime(s.seconds)}</span>
+                  </li>
+                ))
+              ) : (
+                <li className="rank-empty">아직 기록이 없습니다. 첫 생존자가 되어보세요.</li>
+              )}
+            </ol>
+          )}
+          <button className="start-button" onClick={() => setRankOpen(false)}>
+            닫기
+          </button>
         </DialogContent>
       </Dialog>
     </main>

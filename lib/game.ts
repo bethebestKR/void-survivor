@@ -25,6 +25,7 @@ export type Bullet = {
   hit: Set<number>;
 };
 export type Gem = { x: number; y: number; value: number; age: number };
+export type Crate = { x: number; y: number; age: number };
 export type Particle = {
   x: number;
   y: number;
@@ -78,7 +79,7 @@ export class Game {
   kills = 0;
   level = 1;
   xp = 0;
-  needed = 8;
+  needed = 5;
   hp = 100;
   maxHp = 100;
   damage = 1;
@@ -86,6 +87,10 @@ export class Game {
   speed = 200;
   regen = 0;
   armor = 0;
+  crit = 0;
+  critMult = 2;
+  lifesteal = 0;
+  xpBonus = 0;
   invuln = 0;
   x = WORLD.w / 2;
   y = WORLD.h / 2;
@@ -93,6 +98,7 @@ export class Game {
   enemies: Enemy[] = [];
   bullets: Bullet[] = [];
   gems: Gem[] = [];
+  crates: Crate[] = [];
   particles: Particle[] = [];
   choices: Upgrade[] = [];
   weapons: Partial<Record<WeaponId, number>> = { rifle: 1 };
@@ -104,7 +110,8 @@ export class Game {
     orbit: 0,
   };
   spawn = 0;
-  bossAt = 60;
+  bossAt = 30;
+  crateSpawn = 16;
   nextId = 1;
   shake = 0;
   shots = 0;
@@ -136,14 +143,22 @@ export class Game {
       x = clamp(this.x - Math.cos(a) * radius, 45, WORLD.w - 45);
       y = clamp(this.y - Math.sin(a) * radius, 45, WORLD.h - 45);
     }
+    // 시간이 지날수록 상위 개체 비중이 커지고, 체력·이동속도가 함께 상승한다.
+    const r = this.random();
     const t = boss
       ? 3
-      : this.time > 45 && this.random() < 0.18
+      : this.time > 40 && r < 0.1 + Math.min(0.3, this.time / 400)
         ? 2
-        : this.time > 18 && this.random() < 0.3
+        : this.time > 15 && r < 0.28 + Math.min(0.32, this.time / 260)
           ? 1
           : 0;
-    const hp = [20, 13, 75, 360][t] * (1 + this.time / 150);
+    // 시간이 지날수록 체력이 가속 상승(선형 + 2차항)해 후반으로 갈수록 확실히 단단해진다.
+    const scale = 1 + this.time / 95 + (this.time * this.time) / 210000;
+    const hp = [20, 13, 75, 240][t] * scale;
+    // 후반 핵심 난이도 레버: 이동속도가 크게 상승해 결국 도망만으로는 못 버틴다.
+    // 1분을 넘기면 일반 개체는 최소 145로 확 빨라지고(체감), 이후에도 계속 상승한다.
+    let speed = [60, 120, 41, 47][t] + Math.min(220, this.time * 0.3);
+    if (t < 3 && this.time >= 60) speed = Math.max(speed, 145);
     this.enemies.push({
       id: this.nextId++,
       x,
@@ -151,7 +166,7 @@ export class Game {
       r: [14, 10, 24, 42][t],
       hp,
       maxHp: hp,
-      speed: [60, 120, 41, 47][t] + Math.min(80, this.time * 0.1),
+      speed,
       type: t,
       flash: 0,
       touch: 0,
@@ -177,10 +192,14 @@ export class Game {
   }
   hit(e: Enemy, damage: number) {
     if (e.hp <= 0) return;
-    e.hp -= damage;
-    e.flash = 0.08;
+    const isCrit = this.crit > 0 && this.random() < this.crit;
+    e.hp -= isCrit ? damage * this.critMult : damage;
+    e.flash = isCrit ? 0.14 : 0.08;
+    if (isCrit) this.burst(e.x, e.y, '#ffe08a', 5);
     if (e.hp <= 0) {
       this.kills++;
+      if (this.lifesteal > 0)
+        this.hp = Math.min(this.maxHp, this.hp + this.lifesteal);
       this.gems.push({
         x: e.x,
         y: e.y,
@@ -224,13 +243,14 @@ export class Game {
     });
   }
   grantXp(value: number) {
-    this.xp += value;
+    this.xp += value * (1 + this.xpBonus);
     if (this.phase === 'playing' && this.xp >= this.needed) this.levelUp();
   }
   levelUp() {
     this.xp -= this.needed;
     this.level++;
-    this.needed = 8 + this.level * 4;
+    // 초반은 빠르게, 레벨이 오를수록 요구 경험치가 가속(2차항)되어 성장 속도가 느려진다.
+    this.needed = Math.round(6 + this.level * 3 + this.level * this.level * 0.35);
     this.phase = 'upgrade';
     this.choices = this.getChoices();
     this.sound('level');
@@ -283,6 +303,30 @@ export class Game {
         kind: '생존 강화',
         icon: 'armor',
       });
+    if (this.crit < 0.6)
+      list.push({
+        id: 'crit',
+        name: '치명타 조준기',
+        desc: `치명타 확률 +10% · 치명타 시 ${this.critMult}배 피해`,
+        kind: '화력 강화',
+        icon: 'crit',
+      });
+    if (this.lifesteal < 6)
+      list.push({
+        id: 'lifesteal',
+        name: '생체 흡수막',
+        desc: '적 처치 시 체력 +1 회복',
+        kind: '생존 강화',
+        icon: 'lifesteal',
+      });
+    if (this.xpBonus < 1)
+      list.push({
+        id: 'xp',
+        name: '신경 동기화',
+        desc: '획득 경험치 +15%',
+        kind: '성장 강화',
+        icon: 'xp',
+      });
     for (const id of Object.keys(WEAPONS) as WeaponId[]) {
       const lv = this.weapons[id] || 0;
       if (lv < 5) {
@@ -332,6 +376,10 @@ export class Game {
       this.hp = Math.min(this.maxHp, this.hp + 40);
     } else if (id === 'regen') this.regen += 0.5;
     else if (id === 'armor') this.armor = Math.min(0.5, this.armor + 0.08);
+    else if (id === 'crit') this.crit = Math.min(0.6, this.crit + 0.1);
+    else if (id === 'lifesteal')
+      this.lifesteal = Math.min(6, this.lifesteal + 1);
+    else if (id === 'xp') this.xpBonus = Math.min(1, this.xpBonus + 0.15);
     this.choices = [];
     this.phase = 'playing';
     this.invuln = Math.max(this.invuln, 0.8);
@@ -358,9 +406,21 @@ export class Game {
     }
     if (this.time >= this.bossAt) {
       this.spawnEnemy(width, height, true);
-      this.bossAt += 60;
-      this.lastEvent = '경고: 거대 생체 신호 감지';
+      this.bossAt += 30;
+      this.lastEvent = '⚠ 경고: 거대 생체 신호 출현';
       this.sound('alert');
+    }
+    this.crateSpawn -= dt;
+    if (this.crateSpawn <= 0 && this.crates.length < 3) {
+      this.crateSpawn = 20 + this.random() * 12;
+      // 플레이어 위치를 기준으로 근처에 보급 상자를 떨어뜨린다.
+      const ca = this.random() * Math.PI * 2,
+        cd = 200 + this.random() * 260;
+      this.crates.push({
+        x: clamp(this.x + Math.cos(ca) * cd, 60, WORLD.w - 60),
+        y: clamp(this.y + Math.sin(ca) * cd, 60, WORLD.h - 60),
+        age: 0,
+      });
     }
     for (const k of Object.keys(this.cooldowns) as WeaponId[])
       this.cooldowns[k] -= dt;
@@ -453,7 +513,8 @@ export class Game {
         Math.hypot(e.x - this.x, e.y - this.y) < e.r + 14 &&
         this.invuln <= 0
       ) {
-        this.hp -= [12, 9, 22, 35][e.type] * (1 - this.armor);
+        this.hp -=
+          [12, 9, 22, 35][e.type] * (1 - this.armor) * (1 + this.time / 260);
         this.invuln = 0.7;
         this.shake = 7;
         this.burst(this.x, this.y, '#ee766b', 9);
@@ -513,6 +574,20 @@ export class Game {
       }
       return true;
     });
+    let cratePicked = false;
+    this.crates = this.crates.filter((cr) => {
+      cr.age += dt;
+      if (
+        !cratePicked &&
+        this.phase === 'playing' &&
+        Math.hypot(cr.x - this.x, cr.y - this.y) < 30
+      ) {
+        cratePicked = true;
+        this.burst(cr.x, cr.y, '#ffe08a', 14);
+        return false;
+      }
+      return true;
+    });
     for (const p of this.particles) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -520,6 +595,12 @@ export class Game {
     }
     this.particles = this.particles.filter((p) => p.life > 0);
     if (gained) this.grantXp(gained);
+    if (cratePicked) {
+      this.phase = 'upgrade';
+      this.choices = this.getChoices();
+      this.lastEvent = '보급 상자 회수 · 특성 선택';
+      this.sound('level');
+    }
   }
   blades() {
     const level = this.weapons.orbit || 0;
@@ -549,6 +630,9 @@ export class Game {
       damage: this.damage,
       rate: this.rate,
       speed: this.speed,
+      crit: this.crit,
+      lifesteal: this.lifesteal,
+      xpBonus: this.xpBonus,
       tier: this.tier,
       event: this.lastEvent,
     };
