@@ -27,7 +27,6 @@ import {
 import { Game, WEAPONS, type WeaponId } from '@/lib/game';
 import { render, camera } from '@/lib/render';
 import { Sound } from '@/lib/sound';
-import { Slider } from '@/components/ui/slider';
 const formatTime = (s: number) =>
   `${Math.floor(s / 60)
     .toString()
@@ -66,9 +65,8 @@ export default function Home() {
     pointer = useRef({ x: 0, y: 0, active: false });
   const viewRange = useRef(1);
   const [range, setRange] = useState(100);
-  const changeRange = (value: number | readonly number[]) => {
-    const raw = typeof value === 'number' ? value : value[0];
-    const next = Math.max(80, Math.min(140, raw));
+  const changeRange = (value: number) => {
+    const next = Math.max(80, Math.min(200, value));
     if (!Number.isFinite(next)) return;
     viewRange.current = next / 100;
     setRange(next);
@@ -127,7 +125,7 @@ export default function Home() {
       savedBest = Number(localStorage.getItem('void-survivor-best')) || 0;
       setBest(savedBest);
       const savedRange = Number(localStorage.getItem('void-survivor-view'));
-      if (savedRange >= 80 && savedRange <= 140) {
+      if (savedRange >= 80 && savedRange <= 200) {
         viewRange.current = savedRange / 100;
         setRange(savedRange);
       }
@@ -144,13 +142,29 @@ export default function Home() {
     const observer = new ResizeObserver(resize);
     observer.observe(node);
     resize();
-    const onKey = (e: KeyboardEvent) => {
+    const arena = node.parentElement!;
+    let wheelRemainder = 0;
+    const onWheel = (e: WheelEvent) => {
       if (
-        e.target instanceof Element &&
-        e.target.closest('[data-slot=slider]') &&
-        e.code.startsWith('Arrow')
+        e.ctrlKey ||
+        e.metaKey ||
+        !e.deltaY ||
+        !['menu', 'playing'].includes(game.current!.phase)
       )
         return;
+      e.preventDefault();
+      const pixels =
+        e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1);
+      if (Math.sign(pixels) !== Math.sign(wheelRemainder)) wheelRemainder = 0;
+      wheelRemainder += Math.max(-120, Math.min(120, pixels));
+      const steps = Math.trunc(wheelRemainder / 40);
+      if (steps) {
+        changeRange(Math.round(viewRange.current * 100) + steps * 5);
+        wheelRemainder -= steps * 40;
+      }
+    };
+    arena.addEventListener('wheel', onWheel, { passive: false });
+    const onKey = (e: KeyboardEvent) => {
       if (
         [
           'KeyW',
@@ -309,6 +323,7 @@ export default function Home() {
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
+      arena.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', blur);
@@ -331,17 +346,12 @@ export default function Home() {
         </span>
         <div className="top-actions">
           <div className="view-control">
-            <label id="view-range-label">
-              시야 <output>{range}%</output>
-            </label>
-            <Slider
-              aria-labelledby="view-range-label"
-              min={80}
-              max={140}
-              step={5}
-              value={[range]}
-              onValueChange={changeRange}
-            />
+            <span
+              className="view-label"
+              title="게임 화면에서 휠 위: 가까이 · 휠 아래: 넓게 (80~200%)"
+            >
+              휠로 시야 <output>{range}%</output>
+            </span>
             <button
               className="view-reset"
               onClick={() => changeRange(100)}
@@ -418,7 +428,7 @@ export default function Home() {
                 </div>
                 <div>
                   <Crosshair size={18} />
-                  <span>마우스 조준 · 자동 사격</span>
+                  <span>마우스 조준 · 자동 사격 · 휠 시야 조절</span>
                 </div>
                 <div>
                   <kbd>ESC</kbd>
@@ -535,7 +545,7 @@ export default function Home() {
       <footer>
         <span>
           {playing
-            ? 'WASD 이동 · 마우스 조준 · ESC 일시정지'
+            ? 'WASD 이동 · 마우스 조준 · 휠 시야 조절 · ESC 일시정지'
             : '끝없이 생존하세요. 경험치는 자동으로 회수됩니다.'}
         </span>
         <span>{playing ? '자동 사격 활성화' : 'PC · 키보드 + 마우스'}</span>
