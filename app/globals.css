@@ -735,6 +735,14 @@ footer {
   border-color: #9fd3b3;
   background: #182420;
 }
+.ghost-button.danger {
+  border-color: #6e3a3a;
+  color: #e0968a;
+}
+.ghost-button.danger:hover {
+  border-color: #e0968a;
+  background: #2a1717;
+}
 .start-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -812,6 +820,115 @@ footer {
   text-align: center;
   color: #89a394;
   padding: 20px 0;
+}
+.hof-list {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hof-entry {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  background: linear-gradient(135deg, #241f13, #1a2320);
+  border: 1px solid #c9a24a;
+  border-radius: 6px;
+  box-shadow: 0 0 24px #c9a24a22;
+}
+.hof-crown {
+  color: #e6c25a;
+  flex-shrink: 0;
+}
+.hof-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hof-name {
+  font-size: 20px;
+  font-weight: 800;
+  color: #f3ead0;
+  letter-spacing: 0.5px;
+}
+.hof-title {
+  font-size: 14px;
+  color: #d9c48a;
+  font-style: italic;
+}
+/* 모바일 전용 트윈 조이스틱 (왼쪽 이동 · 오른쪽 조준) */
+.touch-stick {
+  position: absolute;
+  bottom: 26px;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: #0e1715a6;
+  border: 1px solid #3a5247;
+  touch-action: none;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+}
+.touch-stick.move {
+  left: 24px;
+}
+.touch-stick.aim {
+  right: 24px;
+  border-color: #6e4a34;
+}
+.touch-stick-label {
+  position: absolute;
+  top: 8px;
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: #7f9488;
+  pointer-events: none;
+}
+.touch-knob {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #7fd0c0cc;
+  border: 1px solid #cfeee5;
+  box-shadow: 0 0 16px #7fd0c088;
+  pointer-events: none;
+}
+.touch-stick.aim .touch-knob {
+  background: #e0a35ccc;
+  border-color: #f3d8b0;
+  box-shadow: 0 0 16px #e0a35c88;
+}
+/* 모바일 전용 화면 확대/축소 슬라이더 (하단 중앙) */
+.touch-zoom {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 18px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #0e1715a6;
+  border: 1px solid #3a5247;
+  border-radius: 999px;
+  backdrop-filter: blur(2px);
+}
+.touch-zoom span {
+  font-size: 11px;
+  color: #9ab0a5;
+  white-space: nowrap;
+}
+.touch-zoom input[type='range'] {
+  width: 110px;
+  touch-action: none;
+  accent-color: #7fd0c0;
 }
 @media (max-height: 740px) and (min-width: 701px) {
   .start-screen {

@@ -1,4 +1,11 @@
-export type WeaponId = 'rifle' | 'shotgun' | 'rail' | 'drone' | 'orbit';
+export type WeaponId =
+  | 'rifle'
+  | 'shotgun'
+  | 'rail'
+  | 'drone'
+  | 'orbit'
+  | 'bazooka'
+  | 'mine';
 export type Phase = 'menu' | 'playing' | 'paused' | 'upgrade' | 'dead';
 export type Enemy = {
   id: number;
@@ -11,6 +18,10 @@ export type Enemy = {
   type: number;
   flash: number;
   touch: number;
+  charge: number; // 점프형/포격형/보스: 다음 특수 행동까지 남은 충전 시간
+  dvx: number; // 점프형/돌진 보스: 돌진 속도 X
+  dvy: number; // 점프형/돌진 보스: 돌진 속도 Y
+  variant?: number; // 보스 특성: 0 포격 · 1 돌진 · 2 소환 · 3 노바
 };
 export type Bullet = {
   x: number;
@@ -23,6 +34,7 @@ export type Bullet = {
   color: string;
   pierce: number;
   hit: Set<number>;
+  blast?: number; // 설정 시 착탄/소멸 지점에서 반경 폭발(광역)
 };
 export type Gem = { x: number; y: number; value: number; age: number };
 export type Crate = { x: number; y: number; age: number };
@@ -36,6 +48,18 @@ export type Particle = {
   color: string;
   r: number;
 };
+// 적 포격탄: 착탄 지점을 미리 알리는 곡사포 형태의 원거리 공격.
+export type Shell = {
+  sx: number;
+  sy: number; // 발사 지점
+  x: number;
+  y: number; // 착탄(목표) 지점
+  t: number; // 착탄까지 남은 시간
+  max: number; // 전체 비행 시간
+  r: number; // 폭발 반경
+  damage: number;
+};
+export type Mine = { x: number; y: number; arm: number; level: number };
 export type Upgrade = {
   id: string;
   name: string;
@@ -43,7 +67,16 @@ export type Upgrade = {
   kind: string;
   icon: string;
   weapon?: WeaponId;
+  rarity: number; // 0 일반 · 1 희귀 · 2 영웅 · 3 전설
+  value?: number; // 적용 수치(스탯 증가량 또는 무기 부여 레벨)
 };
+export const RARITIES = [
+  { name: '일반', color: '#9fb0a5' },
+  { name: '희귀', color: '#5aa9e6' },
+  { name: '영웅', color: '#b57bd6' },
+  { name: '전설', color: '#e8a13a' },
+];
+const RMULT = [1, 1.8, 3, 4.5];
 export const WORLD = { w: 3600, h: 2600 };
 export const WEAPONS: Record<
   WeaponId,
@@ -54,6 +87,8 @@ export const WEAPONS: Record<
   rail: { name: '관통 레일건', short: 'R-09', color: '#87e7f5' },
   drone: { name: '추적 드론', short: 'D-02', color: '#baaffb' },
   orbit: { name: '궤도 절단기', short: 'O-03', color: '#96ebc4' },
+  bazooka: { name: '광역 바주카', short: 'BZ-6', color: '#f2a65a' },
+  mine: { name: '점착 지뢰', short: 'MN-4', color: '#e0687a' },
 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function segmentDistance(
@@ -99,6 +134,8 @@ export class Game {
   bullets: Bullet[] = [];
   gems: Gem[] = [];
   crates: Crate[] = [];
+  mines: Mine[] = [];
+  shells: Shell[] = [];
   particles: Particle[] = [];
   choices: Upgrade[] = [];
   weapons: Partial<Record<WeaponId, number>> = { rifle: 1 };
@@ -108,10 +145,15 @@ export class Game {
     rail: 0,
     drone: 0,
     orbit: 0,
+    bazooka: 0,
+    mine: 0,
   };
   spawn = 0;
   bossAt = 30;
+  bossCount = 0; // 소환된 보스 수 — 특성을 순환시키는 데 사용
+  waveAt = 120; // 2분부터 매 분마다 몰려오는 웨이브 위기
   crateSpawn = 16;
+  finaleWarned = false;
   nextId = 1;
   shake = 0;
   shots = 0;
@@ -131,8 +173,28 @@ export class Game {
     if (this.phase === 'playing') this.phase = 'paused';
     else if (this.phase === 'paused') this.phase = 'playing';
   }
+  // 일시정지 중 자결: 현재 기록을 남긴 채 즉시 사망 처리한다.
+  surrender() {
+    if (this.phase !== 'paused') return;
+    this.phase = 'dead';
+    this.sound('dead');
+  }
   get tier() {
     return 1 + Math.floor(this.time / 30);
+  }
+  // 1분 이후 30초마다 계단식으로 강해지는 체력 배율. 10분(step 18)에서 상한.
+  hpScale() {
+    const t = this.time;
+    if (t < 60) return 1 + t / 60; // 0→60초: 1.0 → 2.0로 완만히 상승
+    const step = Math.min(18, Math.floor((t - 60) / 30));
+    return step === 0 ? 2 : step === 1 ? 2.5 : 3.05 + (step - 2) * 0.5;
+  }
+  // 일반 개체의 단계별 실속도. 1:00=150, 1:30=170, 2:00=200, 이후 +25/30초, 10분에서 상한.
+  stepSpeed() {
+    const t = this.time;
+    if (t < 60) return 90 + t; // 0→60초: 90 → 150
+    const step = Math.min(18, Math.floor((t - 60) / 30));
+    return step === 0 ? 150 : step === 1 ? 170 : 200 + (step - 2) * 25;
   }
   spawnEnemy(width: number, height: number, boss = false) {
     const a = this.random() * Math.PI * 2;
@@ -143,34 +205,162 @@ export class Game {
       x = clamp(this.x - Math.cos(a) * radius, 45, WORLD.w - 45);
       y = clamp(this.y - Math.sin(a) * radius, 45, WORLD.h - 45);
     }
-    // 시간이 지날수록 상위 개체 비중이 커지고, 체력·이동속도가 함께 상승한다.
-    const r = this.random();
-    const t = boss
-      ? 3
-      : this.time > 40 && r < 0.1 + Math.min(0.3, this.time / 400)
-        ? 2
-        : this.time > 15 && r < 0.28 + Math.min(0.32, this.time / 260)
-          ? 1
-          : 0;
-    // 시간이 지날수록 체력이 가속 상승(선형 + 2차항)해 후반으로 갈수록 확실히 단단해진다.
-    const scale = 1 + this.time / 95 + (this.time * this.time) / 210000;
-    const hp = [20, 13, 75, 240][t] * scale;
-    // 후반 핵심 난이도 레버: 이동속도가 크게 상승해 결국 도망만으로는 못 버틴다.
-    // 1분을 넘기면 일반 개체는 최소 145로 확 빨라지고(체감), 이후에도 계속 상승한다.
-    let speed = [60, 120, 41, 47][t] + Math.min(220, this.time * 0.3);
-    if (t < 3 && this.time >= 60) speed = Math.max(speed, 145);
+    // 유형 선택: 보스(3)/거미(4)/점프형(5)/포격형(6)/일반(0~2, 시간에 따라 상위 비중↑)
+    const rr = this.random();
+    let t: number;
+    if (boss) t = 3;
+    else if (this.time > 25 && rr < 0.12)
+      t = 4; // 거미: 체력 낮고 아주 빠르게 달려든다
+    else if (this.time > 35 && rr < 0.2)
+      t = 5; // 점프형: 멈춰 있다 갑자기 돌진
+    else if (this.time > 50 && rr < 0.28)
+      t = 6; // 포격형: 원거리에서 곡사 포격
+    else {
+      const r2 = this.random();
+      t =
+        this.time > 40 && r2 < 0.1 + Math.min(0.3, this.time / 400)
+          ? 2
+          : this.time > 15 && r2 < 0.28 + Math.min(0.32, this.time / 260)
+            ? 1
+            : 0;
+    }
+    // 11분(660초) 최종 붕괴: 플레이어에게 달라붙는 극강·초고속 군체만 등장.
+    const finale = !boss && this.time >= 660;
+    if (finale) t = this.random() < 0.55 ? 4 : this.random() < 0.6 ? 1 : 0;
+    let hp = [20, 13, 75, 240, 8, 30, 45][t] * this.hpScale();
+    // 일반은 단계별 실속도, 거미는 초고속, 점프형은 돌진식(0), 포격형은 저속 유지, 보스는 기존×1.5.
+    const base = this.stepSpeed();
+    let speed =
+      t === 3
+        ? (47 + Math.min(220, this.time * 0.3)) * 1.5
+        : t === 4
+          ? Math.min(480, base * 1.7)
+          : t === 5
+            ? 0
+            : t === 6
+              ? base * 0.55
+              : base;
+    if (finale) {
+      // 상한을 뚫고 시간이 지날수록 더 빠르고 강하게 — 사실상 회피 불가.
+      // 붕괴 진입 후 매 초 체력 2배: 순식간에 불사가 되어 회복 자체를 봉쇄한다.
+      // (지수 상한 60초로 무한대 방지 — 몇 초면 이미 처치 불가)
+      hp *= 1.6 * Math.pow(2, Math.min(this.time - 660, 60));
+      speed = Math.max(speed, 640) + (this.time - 660) * 4;
+    }
     this.enemies.push({
       id: this.nextId++,
       x,
       y,
-      r: [14, 10, 24, 42][t],
+      r: [14, 10, 24, 42, 9, 16, 20][t],
       hp,
       maxHp: hp,
       speed,
       type: t,
       flash: 0,
       touch: 0,
+      charge:
+        t === 5
+          ? 0.9 + this.random() * 0.6
+          : t === 6
+            ? 2 + this.random() * 2
+            : boss
+              ? 1.8 // 보스: 소환 후 첫 특수 행동까지의 유예
+              : 0,
+      dvx: 0,
+      dvy: 0,
+      // 보스마다 특성을 순환 배정(0 포격 · 1 돌진 · 2 소환 · 3 노바).
+      variant: boss ? this.bossCount++ % 4 : undefined,
     });
+  }
+  // 보스 이동 + 특성별 특수 공격. 소환물은 summoned에 모아 순회 후 추가한다.
+  updateBoss(e: Enemy, dt: number, summoned: Enemy[]) {
+    const v = e.variant ?? 0;
+    // 돌진 보스가 대시 중이면 대시 이동/감속, 그 외에는 플레이어를 추격.
+    if (v === 1 && (e.dvx !== 0 || e.dvy !== 0)) {
+      e.x = clamp(e.x + e.dvx * dt, 20, WORLD.w - 20);
+      e.y = clamp(e.y + e.dvy * dt, 20, WORLD.h - 20);
+      const decay = Math.pow(0.03, dt);
+      e.dvx *= decay;
+      e.dvy *= decay;
+      if (Math.hypot(e.dvx, e.dvy) < 60) {
+        e.dvx = 0;
+        e.dvy = 0;
+      }
+    } else {
+      const a = Math.atan2(this.y - e.y, this.x - e.x);
+      e.x += Math.cos(a) * e.speed * dt;
+      e.y += Math.sin(a) * e.speed * dt;
+    }
+    if ((e.charge -= dt) > 0) return;
+    if (v === 0) {
+      // 포격 보스: 플레이어를 향해 3발 확산 곡사.
+      e.charge = 2.2;
+      const flight = 1.5;
+      for (let s = -1; s <= 1; s++)
+        this.shells.push({
+          sx: e.x,
+          sy: e.y,
+          x: clamp(this.x + s * 95 + (this.random() - 0.5) * 30, 20, WORLD.w - 20),
+          y: clamp(this.y + s * 60 + (this.random() - 0.5) * 30, 20, WORLD.h - 20),
+          t: flight,
+          max: flight,
+          r: 78,
+          damage: 30 + this.time * 0.05,
+        });
+      this.sound('alert');
+    } else if (v === 1) {
+      // 돌진 보스: 플레이어 방향으로 고속 대시.
+      e.charge = 2.6;
+      const a = Math.atan2(this.y - e.y, this.x - e.x);
+      const lunge = 900;
+      e.dvx = Math.cos(a) * lunge;
+      e.dvy = Math.sin(a) * lunge;
+      this.sound('alert');
+    } else if (v === 2) {
+      // 소환 보스: 자기 주위에 거미(type 4)를 소환.
+      e.charge = 3.4;
+      if (this.enemies.length + summoned.length < 340)
+        for (let s = 0; s < 3; s++) {
+          const aa = this.random() * Math.PI * 2,
+            rr = 40 + this.random() * 30;
+          const hp = 8 * this.hpScale();
+          summoned.push({
+            id: this.nextId++,
+            x: clamp(e.x + Math.cos(aa) * rr, 45, WORLD.w - 45),
+            y: clamp(e.y + Math.sin(aa) * rr, 45, WORLD.h - 45),
+            r: 9,
+            hp,
+            maxHp: hp,
+            speed: Math.min(480, this.stepSpeed() * 1.7),
+            type: 4,
+            flash: 0,
+            touch: 0,
+            charge: 0,
+            dvx: 0,
+            dvy: 0,
+          });
+        }
+      this.sound('alert');
+    } else {
+      // 노바 보스: 자기 주위 8방향으로 원형 포격.
+      e.charge = 2.8;
+      const flight = 1.4,
+        ring = 250;
+      for (let s = 0; s < 8; s++) {
+        const aa = (s / 8) * Math.PI * 2;
+        this.shells.push({
+          sx: e.x,
+          sy: e.y,
+          x: clamp(e.x + Math.cos(aa) * ring, 20, WORLD.w - 20),
+          y: clamp(e.y + Math.sin(aa) * ring, 20, WORLD.h - 20),
+          t: flight,
+          max: flight,
+          r: 70,
+          damage: 28 + this.time * 0.05,
+        });
+      }
+      this.sound('alert');
+    }
   }
   burst(x: number, y: number, color: string, n = 8) {
     for (let i = 0; i < n; i++) {
@@ -190,6 +380,14 @@ export class Game {
     if (this.particles.length > 500)
       this.particles.splice(0, this.particles.length - 500);
   }
+  // 광역 폭발: 반경 내 모든 적에게 피해(바주카·지뢰용).
+  blast(x: number, y: number, radius: number, damage: number, color: string) {
+    for (const e of this.enemies)
+      if (e.hp > 0 && Math.hypot(e.x - x, e.y - y) < radius + e.r)
+        this.hit(e, damage);
+    this.burst(x, y, color, 18);
+    this.shake = Math.max(this.shake, 4);
+  }
   hit(e: Enemy, damage: number) {
     if (e.hp <= 0) return;
     const isCrit = this.crit > 0 && this.random() < this.crit;
@@ -203,7 +401,14 @@ export class Game {
       this.gems.push({
         x: e.x,
         y: e.y,
-        value: e.type === 3 ? 30 : e.type === 2 ? 3 : 1,
+        value:
+          e.type === 3
+            ? 30
+            : e.type === 2 || e.type === 6
+              ? 3
+              : e.type === 5
+                ? 2
+                : 1,
         age: 0,
       });
       this.burst(
@@ -213,8 +418,8 @@ export class Game {
         e.type === 3 ? 30 : 6,
       );
       if (e.type === 3) {
-        this.hp = Math.min(this.maxHp, this.hp + 25);
-        this.lastEvent = '거대 개체 제거 · 체력 +25';
+        this.hp = Math.min(this.maxHp, this.hp + 10);
+        this.lastEvent = '거대 개체 제거 · 체력 +10';
         this.sound('boss');
       } else if (this.random() < 0.12) this.sound('kill');
     }
@@ -250,116 +455,143 @@ export class Game {
     this.xp -= this.needed;
     this.level++;
     // 초반은 빠르게, 레벨이 오를수록 요구 경험치가 가속(2차항)되어 성장 속도가 느려진다.
-    this.needed = Math.round(6 + this.level * 3 + this.level * this.level * 0.35);
+    this.needed = Math.round(6 + this.level * 3 + this.level * this.level * 0.9);
     this.phase = 'upgrade';
     this.choices = this.getChoices();
     this.sound('level');
   }
-  getChoices() {
-    const list: Upgrade[] = [
-      {
-        id: 'damage',
-        name: '고출력 탄약',
-        desc: '모든 무기의 피해량 +20%',
-        kind: '화력 강화',
-        icon: 'damage',
-      },
-      {
-        id: 'rate',
-        name: '가속 장전',
-        desc: '모든 무기의 공격 속도 +15%',
-        kind: '공격 속도',
-        icon: 'rate',
-      },
-      {
-        id: 'health',
-        name: '응급 생체 복구',
-        desc: '최대 체력 +20 · 체력 40 회복',
-        kind: '생존 강화',
-        icon: 'health',
-      },
+  // 레벨 게이트 + 가중치로 희귀도를 굴린다. 레벨이 오를수록 상위 등급 확률↑.
+  rollRarity(min = 0) {
+    const lv = this.level;
+    let max = 0;
+    if (lv >= 3) max = 1; // 희귀: Lv.3+
+    if (lv >= 8) max = 2; // 영웅: Lv.8+
+    if (lv >= 15) max = 3; // 전설: Lv.15+
+    max = Math.max(max, min);
+    const p = Math.min(1, lv / 28);
+    const w = [
+      Math.max(0.08, 0.72 - p * 0.55),
+      0.24 + p * 0.06,
+      0.04 + p * 0.28,
+      p * 0.2,
     ];
+    let total = 0;
+    const eff = w.map((x, i) => {
+      const v = i < min || i > max ? 0 : x;
+      total += v;
+      return v;
+    });
+    let roll = this.random() * (total || 1);
+    for (let i = 0; i < 4; i++) {
+      roll -= eff[i];
+      if (roll <= 0) return i;
+    }
+    return Math.min(max, min);
+  }
+  // 현재 상태에서 획득 가능한 스탯 특성 후보(희귀도에 따라 수치 차등).
+  statPerks() {
+    const perks: { id: string; minRarity: number; make: (r: number) => Upgrade }[] =
+      [];
+    const pct = (x: number) => Math.round(x * 100);
+    const add = (
+      id: string,
+      name: string,
+      kind: string,
+      icon: string,
+      minRarity: number,
+      value: (r: number) => number,
+      desc: (v: number) => string,
+    ) =>
+      perks.push({
+        id,
+        minRarity,
+        make: (r) => {
+          const v = value(r);
+          return { id, name, kind, icon, rarity: r, value: v, desc: desc(v) };
+        },
+      });
+    add('damage', '고출력 탄약', '화력 강화', 'damage', 0,
+      (r) => 0.15 * RMULT[r], (v) => `모든 무기 피해량 +${pct(v)}%`);
+    if (this.rate < 3)
+      add('rate', '가속 장전', '공격 속도', 'rate', 0,
+        (r) => 0.08 * RMULT[r], (v) => `공격 속도 +${pct(v)}%`);
+    add('health', '응급 생체 복구', '생존 강화', 'health', 0,
+      (r) => Math.round(15 * RMULT[r]), (v) => `최대 체력 +${v} · ${v * 2} 회복`);
     if (this.speed < 330)
-      list.push({
-        id: 'speed',
-        name: '추진 부츠',
-        desc: '이동 속도 +10%',
-        kind: '기동력',
-        icon: 'speed',
-      });
-    if (this.regen < 5)
-      list.push({
-        id: 'regen',
-        name: '재생 나노봇',
-        desc: '초당 체력 회복 +0.5',
-        kind: '생존 강화',
-        icon: 'health',
-      });
+      add('speed', '추진 부츠', '기동력', 'speed', 0,
+        (r) => 0.06 * RMULT[r], (v) => `이동 속도 +${pct(v)}%`);
+    if (this.regen < 0.06)
+      add('regen', '재생 나노봇', '생존 강화', 'health', 0,
+        (r) => 0.008 * RMULT[r],
+        (v) => `초당 최대 체력 ${(v * 100).toFixed(1)}% 회복`);
     if (this.armor < 0.5)
-      list.push({
-        id: 'armor',
-        name: '복합 장갑',
-        desc: '받는 피해 8%p 감소',
-        kind: '생존 강화',
-        icon: 'armor',
+      add('armor', '복합 장갑', '생존 강화', 'armor', 0,
+        (r) => 0.05 * RMULT[r], (v) => `받는 피해 ${pct(v)}%p 감소`);
+    if (this.crit < 1)
+      add('crit', '치명타 조준기', '화력 강화', 'crit', 1,
+        (r) => 0.07 * RMULT[r],
+        (v) => `치명타 확률 +${pct(v)}% · ${this.critMult}배 피해`);
+    if (this.lifesteal < 3)
+      add('lifesteal', '생체 흡수막', '생존 강화', 'lifesteal', 2,
+        () => 1, () => `적 처치 시 체력 +1 (상한 3)`);
+    if (this.xpBonus < 2)
+      add('xp', '신경 동기화', '성장 강화', 'xp', 0,
+        (r) => 0.12 * RMULT[r], (v) => `획득 경험치 +${pct(v)}%`);
+    return perks;
+  }
+  getChoices() {
+    const weaponLevels = [1, 1, 2, 3]; // 희귀도별 무기 부여 레벨
+    const newDesc: Record<WeaponId, string> = {
+      rifle: '마우스 방향으로 빠르게 연사합니다.',
+      shotgun: '마우스 방향으로 넓게 파편을 발사합니다.',
+      rail: '적 무리를 꿰뚫는 관통탄을 발사합니다.',
+      drone: '함께 비행하며 가까운 적을 자동 공격합니다.',
+      orbit: '회전하는 칼날이 주변의 적을 절단합니다.',
+      bazooka: '착탄 지점에 광역 폭발을 일으킵니다 (넓은 범위·낮은 피해).',
+      mine: '지나온 자리에 지뢰를 설치해 접근하는 적을 폭발시킵니다.',
+    };
+    const pool: { id: string; weapon: boolean; roll: () => Upgrade }[] =
+      this.statPerks().map((p) => ({
+        id: p.id,
+        weapon: false,
+        roll: () => p.make(this.rollRarity(p.minRarity)),
+      }));
+    for (const wid of Object.keys(WEAPONS) as WeaponId[]) {
+      const lv = this.weapons[wid] || 0;
+      if (lv >= 5) continue;
+      pool.push({
+        id: wid,
+        weapon: true,
+        roll: () => {
+          const r = this.rollRarity(0);
+          const gain = Math.min(weaponLevels[r], 5 - lv);
+          return {
+            id: wid,
+            weapon: wid,
+            name: WEAPONS[wid].name,
+            kind: lv ? '무기 강화' : '새 무기',
+            icon: wid,
+            rarity: r,
+            value: gain,
+            desc: lv
+              ? `Lv.${lv} → Lv.${lv + gain}${gain > 1 ? ` (+${gain})` : ''} · 성능 강화`
+              : newDesc[wid] + (gain > 1 ? ` (즉시 Lv.${gain})` : ''),
+          };
+        },
       });
-    if (this.crit < 0.6)
-      list.push({
-        id: 'crit',
-        name: '치명타 조준기',
-        desc: `치명타 확률 +10% · 치명타 시 ${this.critMult}배 피해`,
-        kind: '화력 강화',
-        icon: 'crit',
-      });
-    if (this.lifesteal < 6)
-      list.push({
-        id: 'lifesteal',
-        name: '생체 흡수막',
-        desc: '적 처치 시 체력 +1 회복',
-        kind: '생존 강화',
-        icon: 'lifesteal',
-      });
-    if (this.xpBonus < 1)
-      list.push({
-        id: 'xp',
-        name: '신경 동기화',
-        desc: '획득 경험치 +15%',
-        kind: '성장 강화',
-        icon: 'xp',
-      });
-    for (const id of Object.keys(WEAPONS) as WeaponId[]) {
-      const lv = this.weapons[id] || 0;
-      if (lv < 5) {
-        const descriptions: Record<WeaponId, string> = {
-          rifle: '마우스 방향으로 빠르게 연사합니다.',
-          shotgun: '마우스 방향으로 넓게 파편을 발사합니다.',
-          rail: '적 무리를 꿰뚫는 관통탄을 발사합니다.',
-          drone: '함께 비행하며 가까운 적을 자동 공격합니다.',
-          orbit: '회전하는 칼날이 주변의 적을 절단합니다.',
-        };
-        list.push({
-          id,
-          weapon: id,
-          name: WEAPONS[id].name,
-          desc: lv
-            ? `Lv.${lv} → Lv.${lv + 1} · 피해량과 ${id === 'orbit' ? '칼날 수' : '발사 성능'} 증가`
-            : descriptions[id],
-          kind: lv ? '무기 강화' : '새 무기',
-          icon: id,
-        });
-      }
     }
-    for (let i = list.length - 1; i > 0; i--) {
+    for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(this.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
+      [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    const picked = list.slice(0, 3);
+    const picked = pool.slice(0, 3).map((p) => p.roll());
+    // 초반 4레벨까진 아직 없는 무기가 최소 하나 포함되게 보정
     if (
       this.level <= 4 &&
       !picked.some((u) => u.weapon && !this.weapons[u.weapon])
     ) {
-      const n = list.find((u) => u.weapon && !this.weapons[u.weapon]);
-      if (n) picked[0] = n;
+      const n = pool.find((p) => p.weapon && !this.weapons[p.id as WeaponId]);
+      if (n) picked[0] = n.roll();
     }
     return picked;
   }
@@ -367,23 +599,27 @@ export class Game {
     if (this.phase !== 'upgrade') return false;
     const u = this.choices.find((c) => c.id === id);
     if (!u) return false;
-    if (u.weapon) this.weapons[u.weapon] = (this.weapons[u.weapon] || 0) + 1;
-    else if (id === 'damage') this.damage += 0.2;
-    else if (id === 'rate') this.rate += 0.15;
-    else if (id === 'speed') this.speed = Math.min(330, this.speed * 1.1);
+    const v = u.value ?? 0;
+    if (u.weapon)
+      this.weapons[u.weapon] = Math.min(
+        5,
+        (this.weapons[u.weapon] || 0) + (v || 1),
+      );
+    else if (id === 'damage') this.damage *= 1 + v; // 곱연산: 후반에도 유효
+    else if (id === 'rate') this.rate = Math.min(3, this.rate + v);
+    else if (id === 'speed') this.speed = Math.min(330, this.speed * (1 + v));
     else if (id === 'health') {
-      this.maxHp += 20;
-      this.hp = Math.min(this.maxHp, this.hp + 40);
-    } else if (id === 'regen') this.regen += 0.5;
-    else if (id === 'armor') this.armor = Math.min(0.5, this.armor + 0.08);
-    else if (id === 'crit') this.crit = Math.min(0.6, this.crit + 0.1);
-    else if (id === 'lifesteal')
-      this.lifesteal = Math.min(6, this.lifesteal + 1);
-    else if (id === 'xp') this.xpBonus = Math.min(1, this.xpBonus + 0.15);
+      this.maxHp += v;
+      this.hp = Math.min(this.maxHp, this.hp + v * 2);
+    } else if (id === 'regen') this.regen = Math.min(0.06, this.regen + v);
+    else if (id === 'armor') this.armor = Math.min(0.5, this.armor + v);
+    else if (id === 'crit') this.crit = Math.min(1, this.crit + v);
+    else if (id === 'lifesteal') this.lifesteal = Math.min(3, this.lifesteal + 1);
+    else if (id === 'xp') this.xpBonus = Math.min(2, this.xpBonus + v);
     this.choices = [];
     this.phase = 'playing';
     this.invuln = Math.max(this.invuln, 0.8);
-    this.lastEvent = u.name + ' 획득';
+    this.lastEvent = `[${RARITIES[u.rarity]?.name ?? ''}] ${u.name} 획득`;
     if (this.xp >= this.needed) this.levelUp();
     return true;
   }
@@ -393,21 +629,44 @@ export class Game {
     this.time += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.shake = Math.max(0, this.shake - dt * 20);
-    this.hp = Math.min(this.maxHp, this.hp + this.regen * dt);
+    this.hp = Math.min(this.maxHp, this.hp + this.maxHp * this.regen * dt);
     const l = Math.hypot(dx, dy) || 1;
     this.x = clamp(this.x + (dx / l) * this.speed * dt, 28, WORLD.w - 28);
     this.y = clamp(this.y + (dy / l) * this.speed * dt, 28, WORLD.h - 28);
     this.spawn -= dt;
     if (this.spawn <= 0) {
-      this.spawn = Math.max(0.12, 0.95 - this.time * 0.004);
-      const n = 1 + Math.floor(this.time / 100);
-      for (let i = 0; i < n && this.enemies.length < 340; i++)
-        this.spawnEnemy(width, height);
+      if (this.time >= 660) {
+        // 최종 붕괴: 초고속 대량 스폰으로 화면을 뒤덮는다.
+        this.spawn = 0.06;
+        const n = 8 + Math.floor((this.time - 660) / 4);
+        for (let i = 0; i < n && this.enemies.length < 600; i++)
+          this.spawnEnemy(width, height);
+      } else {
+        this.spawn = Math.max(0.12, 0.95 - this.time * 0.004);
+        const n = 1 + Math.floor(this.time / 100);
+        for (let i = 0; i < n && this.enemies.length < 340; i++)
+          this.spawnEnemy(width, height);
+      }
     }
     if (this.time >= this.bossAt) {
       this.spawnEnemy(width, height, true);
       this.bossAt += 30;
       this.lastEvent = '⚠ 경고: 거대 생체 신호 출현';
+      this.sound('alert');
+    }
+    // 매 분 웨이브: 플레이어를 에워싸듯 다수를 순간 소환해 1분 주기 위기를 만든다.
+    if (this.time >= this.waveAt && this.time < 660) {
+      const minute = Math.round(this.waveAt / 60);
+      const burst = 20 + minute * 8;
+      for (let i = 0; i < burst && this.enemies.length < 340; i++)
+        this.spawnEnemy(width, height);
+      this.waveAt += 60;
+      this.lastEvent = `⚠ 무리 습격 — ${minute}분 웨이브`;
+      this.sound('alert');
+    }
+    if (this.time >= 660 && !this.finaleWarned) {
+      this.finaleWarned = true;
+      this.lastEvent = '☠ 최종 붕괴 — 군체 폭주. 살아남을 수 없다.';
       this.sound('alert');
     }
     this.crateSpawn -= dt;
@@ -498,13 +757,84 @@ export class Game {
             this.hit(e, (12 + orbit * 7) * this.damage);
       }
     }
+    const bazooka = this.weapons.bazooka;
+    if (bazooka && this.cooldowns.bazooka <= 0) {
+      this.cooldowns.bazooka = 1.7 / (this.rate * (1 + bazooka * 0.08));
+      // 느린 로켓 → 착탄 시 광역 폭발. 광역이라 단일 피해는 낮게.
+      this.bullets.push({
+        x: this.x + Math.cos(this.angle) * 23,
+        y: this.y + Math.sin(this.angle) * 23,
+        vx: Math.cos(this.angle) * 430,
+        vy: Math.sin(this.angle) * 430,
+        life: 1.5,
+        damage: (9 + bazooka * 4) * this.damage,
+        r: 6,
+        color: WEAPONS.bazooka.color,
+        pierce: 0,
+        hit: new Set(),
+        blast: 72 + bazooka * 14,
+      });
+      this.sound('shotgun');
+    }
+    const mine = this.weapons.mine;
+    if (mine && this.cooldowns.mine <= 0) {
+      this.cooldowns.mine = 1.3 / (this.rate * (1 + mine * 0.1));
+      if (this.mines.length < 10 + mine * 3)
+        this.mines.push({ x: this.x, y: this.y, arm: 0.35, level: mine });
+    }
     const grid = new Map<string, Enemy[]>();
+    const summoned: Enemy[] = []; // 소환 보스가 만든 적 — 순회 후 일괄 추가
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       e.flash = Math.max(0, e.flash - dt);
-      const a = Math.atan2(this.y - e.y, this.x - e.x);
-      e.x += Math.cos(a) * e.speed * dt;
-      e.y += Math.sin(a) * e.speed * dt;
+      if (e.type === 3) {
+        this.updateBoss(e, dt, summoned);
+      } else if (e.type === 5) {
+        // 점프형: 멈춰 있다가 충전이 끝나면 플레이어 방향으로 강하게 돌진 후 감속·재충전.
+        if (e.dvx !== 0 || e.dvy !== 0) {
+          e.x = clamp(e.x + e.dvx * dt, 20, WORLD.w - 20);
+          e.y = clamp(e.y + e.dvy * dt, 20, WORLD.h - 20);
+          const decay = Math.pow(0.02, dt);
+          e.dvx *= decay;
+          e.dvy *= decay;
+          if (Math.hypot(e.dvx, e.dvy) < 40) {
+            e.dvx = 0;
+            e.dvy = 0;
+            e.charge = 1.1 + this.random() * 0.8;
+          }
+        } else if ((e.charge -= dt) <= 0) {
+          const a = Math.atan2(this.y - e.y, this.x - e.x);
+          const lunge = 620 + this.stepSpeed() * 0.6;
+          e.dvx = Math.cos(a) * lunge;
+          e.dvy = Math.sin(a) * lunge;
+        }
+      } else if (e.type === 6) {
+        // 포격형: 사거리(380)를 유지하며 주기적으로 곡사 포격을 쏜다.
+        const d = Math.hypot(this.x - e.x, this.y - e.y) || 1;
+        const dir = d < 340 ? -1 : d > 420 ? 1 : 0;
+        if (dir) {
+          e.x = clamp(e.x + ((this.x - e.x) / d) * e.speed * dir * dt, 20, WORLD.w - 20);
+          e.y = clamp(e.y + ((this.y - e.y) / d) * e.speed * dir * dt, 20, WORLD.h - 20);
+        }
+        if ((e.charge -= dt) <= 0) {
+          e.charge = 3 + this.random() * 1.5;
+          const flight = 1.7;
+          this.shells.push({
+            sx: e.x,
+            sy: e.y,
+            x: clamp(this.x + (this.random() - 0.5) * 40, 20, WORLD.w - 20),
+            y: clamp(this.y + (this.random() - 0.5) * 40, 20, WORLD.h - 20),
+            t: flight,
+            max: flight,
+            r: 70,
+            damage: 38 + this.time * 0.05, // 고데미지(장갑은 착탄 시 적용)
+          });
+        }
+      } else {
+        const a = Math.atan2(this.y - e.y, this.x - e.x);
+        e.x += Math.cos(a) * e.speed * dt;
+        e.y += Math.sin(a) * e.speed * dt;
+      }
       const key = `${Math.floor(e.x / 80)},${Math.floor(e.y / 80)}`;
       const bucket = grid.get(key);
       if (bucket) bucket.push(e);
@@ -514,7 +844,9 @@ export class Game {
         this.invuln <= 0
       ) {
         this.hp -=
-          [12, 9, 22, 35][e.type] * (1 - this.armor) * (1 + this.time / 260);
+          [12, 9, 22, 35, 8, 26, 10][e.type] *
+          (1 - this.armor) *
+          (1 + this.time / 260);
         this.invuln = 0.7;
         this.shake = 7;
         this.burst(this.x, this.y, '#ee766b', 9);
@@ -527,6 +859,7 @@ export class Game {
         }
       }
     }
+    if (summoned.length) this.enemies.push(...summoned);
     for (const b of this.bullets) {
       const nx = b.x + b.vx * dt,
         ny = b.y + b.vy * dt;
@@ -543,6 +876,12 @@ export class Game {
           for (const e of grid.get(`${gx},${gy}`) || []) {
             if (e.hp <= 0 || b.hit.has(e.id)) continue;
             if (segmentDistance(e.x, e.y, b.x, b.y, nx, ny) < e.r + b.r) {
+              if (b.blast) {
+                this.blast(b.x, b.y, b.blast, b.damage, b.color);
+                b.blast = 0;
+                b.life = 0;
+                break;
+              }
               b.hit.add(e.id);
               this.hit(e, b.damage);
               if (b.pierce-- <= 0) {
@@ -554,11 +893,55 @@ export class Game {
       b.x = nx;
       b.y = ny;
       b.life -= dt;
+      // 광역탄이 아무것도 못 맞히고 소멸하면 그 자리에서 폭발.
+      if (b.blast && b.life <= 0) {
+        this.blast(b.x, b.y, b.blast, b.damage, b.color);
+        b.blast = 0;
+      }
     }
     this.bullets = this.bullets.filter((b) => b.life > 0);
     if (this.bullets.length > 850)
       this.bullets.splice(0, this.bullets.length - 850);
     this.enemies = this.enemies.filter((e) => e.hp > 0);
+    // 지뢰: 무장 후 접근한 적이 있으면 폭발(광역·저피해).
+    this.mines = this.mines.filter((m) => {
+      m.arm -= dt;
+      if (m.arm > 0) return true;
+      for (const e of this.enemies)
+        if (e.hp > 0 && Math.hypot(e.x - m.x, e.y - m.y) < 42 + e.r) {
+          this.blast(
+            m.x,
+            m.y,
+            60 + m.level * 12,
+            (11 + m.level * 5) * this.damage,
+            WEAPONS.mine.color,
+          );
+          this.sound('shotgun');
+          return false;
+        }
+      return true;
+    });
+    // 적 포격탄: 착탄까지 카운트다운 후 범위 폭발(플레이어에게 큰 피해).
+    this.shells = this.shells.filter((s) => {
+      s.t -= dt;
+      if (s.t > 0) return true;
+      this.burst(s.x, s.y, '#ff7a5c', 22);
+      this.shake = Math.max(this.shake, 6);
+      if (
+        Math.hypot(s.x - this.x, s.y - this.y) < s.r + 14 &&
+        this.invuln <= 0
+      ) {
+        this.hp -= s.damage * (1 - this.armor);
+        this.invuln = 0.6;
+        this.sound('hurt');
+        if (this.hp <= 0) {
+          this.hp = 0;
+          this.phase = 'dead';
+          this.sound('dead');
+        }
+      }
+      return false;
+    });
     let gained = 0;
     this.gems = this.gems.filter((g) => {
       g.age += dt;

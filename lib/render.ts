@@ -115,6 +115,45 @@ export function render(
     ctx.textAlign = 'left';
     ctx.restore();
   }
+  // 설치된 지뢰: 무장 전엔 흐릿, 무장 후엔 붉게 깜빡인다.
+  for (const m of g.mines) {
+    const armed = m.arm <= 0;
+    const blink = armed ? 0.5 + 0.5 * Math.sin(ambient * 8 + m.x) : 0.3;
+    ctx.fillStyle = `rgba(224,104,122,${blink})`;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(224,104,122,${blink * 0.5})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 11, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // 적 포격탄: 착탄 원(가까울수록 붉게) + 곡사로 날아오는 포탄.
+  for (const s of g.shells) {
+    const prog = 1 - s.t / s.max; // 0→1
+    const red = Math.min(1, prog * 1.2);
+    ctx.strokeStyle = `rgba(${120 + red * 135},${120 - red * 90},${90 - red * 60},${0.5 + red * 0.4})`;
+    ctx.lineWidth = 2 + red * 2;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.stroke();
+    // 착탄 임박 시 내부를 붉게 채운다.
+    ctx.fillStyle = `rgba(230,70,50,${red * red * 0.35})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r * prog, 0, Math.PI * 2);
+    ctx.fill();
+    // 곡사 포탄(발사점 → 착탄점 보간 + 포물선 높이).
+    const px = s.sx + (s.x - s.sx) * prog;
+    const py = s.sy + (s.y - s.sy) * prog - Math.sin(prog * Math.PI) * 120;
+    ctx.fillStyle = '#ffd0a0';
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = '#ff9a5c';
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
   for (const e of g.enemies) {
     if (
       e.x < c.x - 60 ||
@@ -131,9 +170,20 @@ export function render(
     ctx.beginPath();
     ctx.ellipse(0, 5, e.r + 5, e.r * 0.8, 0, 0, Math.PI * 2);
     ctx.fill();
-    const col = e.flash
+    let col = e.flash
       ? '#f5eed8'
-      : ['#91a17a', '#bb826e', '#857e95', '#a95f57'][e.type];
+      : [
+          '#91a17a',
+          '#bb826e',
+          '#857e95',
+          '#a95f57',
+          '#c98fe0',
+          '#e0d060',
+          '#7fd0c0',
+        ][e.type];
+    // 보스는 특성별 색으로 구분(0 포격 · 1 돌진 · 2 소환 · 3 노바).
+    if (e.type === 3 && !e.flash)
+      col = ['#d98a4b', '#d95f57', '#a95fd0', '#4bc9c0'][e.variant ?? 0];
     ctx.strokeStyle = col;
     ctx.lineWidth = e.type === 3 ? 5 : 3;
     for (let k = -1; k <= 1; k += 2) {
@@ -165,6 +215,25 @@ export function render(
       ctx.fillRect(e.x - e.r, e.y - e.r - 15, e.r * 2, 3);
       ctx.fillStyle = '#d8867e';
       ctx.fillRect(e.x - e.r, e.y - e.r - 15, (e.r * 2 * e.hp) / e.maxHp, 3);
+    }
+    if (e.type === 5) {
+      // 점프형: 돌진 중엔 잔상 선, 돌진 직전엔 경고 링을 표시한다.
+      if (e.dvx !== 0 || e.dvy !== 0) {
+        ctx.strokeStyle = '#e0d06077';
+        ctx.lineWidth = e.r;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.dvx * 0.035, e.y - e.dvy * 0.035);
+        ctx.lineTo(e.x, e.y);
+        ctx.stroke();
+      } else if (e.charge < 0.5) {
+        const p = 0.5 + 0.5 * Math.sin(ambient * 30);
+        ctx.strokeStyle = `rgba(224,208,96,${0.35 + p * 0.5})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r + 7 + p * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   }
   for (const b of g.bullets) {

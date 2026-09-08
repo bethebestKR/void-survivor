@@ -21,6 +21,9 @@ import {
   Droplets,
   Sparkles,
   Trophy,
+  Crown,
+  Bomb,
+  CircleDot,
 } from 'lucide-react';
 import {
   Dialog,
@@ -28,7 +31,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Game, WEAPONS, type WeaponId } from '@/lib/game';
+import { Game, WEAPONS, RARITIES, type WeaponId } from '@/lib/game';
 import { render, camera } from '@/lib/render';
 import { Sound } from '@/lib/sound';
 const formatTime = (s: number) =>
@@ -51,6 +54,8 @@ const icons: Record<string, typeof Target> = {
   crit: Focus,
   lifesteal: Droplets,
   xp: Sparkles,
+  bazooka: Bomb,
+  mine: CircleDot,
 };
 type ScoreRow = {
   id: number;
@@ -77,7 +82,9 @@ export default function Home() {
     game = useRef<Game | null>(null),
     sound = useRef<Sound | null>(null),
     keys = useRef(new Set<string>()),
-    pointer = useRef({ x: 0, y: 0, active: false });
+    pointer = useRef({ x: 0, y: 0, active: false }),
+    stick = useRef({ x: 0, y: 0, active: false }), // 왼쪽: 이동 조이스틱
+    aimStick = useRef({ x: 0, y: 0, active: false }); // 오른쪽: 조준 조이스틱
   const nameRef = useRef(''),
     submitted = useRef(false);
   const viewRange = useRef(1);
@@ -91,12 +98,24 @@ export default function Home() {
       localStorage.setItem('void-survivor-view', String(next));
     } catch {}
   };
+  // 마우스 없는(coarse pointer) 터치 기기 감지 — 모바일 전용 UI 표시 여부.
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    const update = () => setIsTouch(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
   const [view, setView] = useState(() => new Game().snapshot()),
     [muted, setMuted] = useState(false),
     [best, setBest] = useState(0),
     [event, setEvent] = useState('');
   const [nickname, setNickname] = useState(''),
     [rankOpen, setRankOpen] = useState(false),
+    [hofOpen, setHofOpen] = useState(false),
+    [isTouch, setIsTouch] = useState(false), // 터치(모바일) 기기 여부
+    [knob, setKnob] = useState({ x: 0, y: 0 }), // 이동 조이스틱 노브 위치
+    [aimKnob, setAimKnob] = useState({ x: 0, y: 0 }), // 조준 조이스틱 노브 위치
     [ranks, setRanks] = useState<ScoreRow[] | null>(null),
     [rankLoading, setRankLoading] = useState(false),
     [rankError, setRankError] = useState(''),
@@ -149,6 +168,50 @@ export default function Home() {
     keys.current.clear();
     sync();
   };
+  const surrender = () => {
+    game.current?.surrender();
+    keys.current.clear();
+    sync();
+  };
+  // 가상 조이스틱: 중심 기준 벡터를 정규화해 이동/조준에 사용. 이동·조준 스틱이 공유.
+  const stickMax = 46;
+  const makeStick = (
+    ref: React.MutableRefObject<{ x: number; y: number; active: boolean }>,
+    setK: (v: { x: number; y: number }) => void,
+  ) => {
+    const move = (e: React.PointerEvent) => {
+      const b = e.currentTarget.getBoundingClientRect();
+      const cx = b.left + b.width / 2,
+        cy = b.top + b.height / 2;
+      let dx = e.clientX - cx,
+        dy = e.clientY - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > stickMax) {
+        dx = (dx / d) * stickMax;
+        dy = (dy / d) * stickMax;
+      }
+      setK({ x: dx, y: dy });
+      ref.current = { x: dx / stickMax, y: dy / stickMax, active: true };
+    };
+    return {
+      onPointerDown: (e: React.PointerEvent) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        move(e);
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        if (ref.current.active) move(e);
+      },
+      onPointerUp: (e: React.PointerEvent) => {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {}
+        setK({ x: 0, y: 0 });
+        ref.current = { x: 0, y: 0, active: false };
+      },
+    };
+  };
+  const moveStickHandlers = makeStick(stick, setKnob);
+  const aimStickHandlers = makeStick(aimStick, setAimKnob);
   useEffect(() => {
     const node = canvas.current;
     if (!node) return;
@@ -263,21 +326,27 @@ export default function Home() {
       const worldW = w * scale,
         worldH = h * scale;
       const c = camera(g, worldW, worldH);
-      if (pointer.current.active)
+      const k = keys.current;
+      const st = stick.current;
+      const kx =
+        Number(k.has('KeyD') || k.has('ArrowRight')) -
+        Number(k.has('KeyA') || k.has('ArrowLeft'));
+      const ky =
+        Number(k.has('KeyS') || k.has('ArrowDown')) -
+        Number(k.has('KeyW') || k.has('ArrowUp'));
+      // 이동: 키보드 우선, 없으면 왼쪽 조이스틱 벡터.
+      const mx = kx || st.x;
+      const my = ky || st.y;
+      // 조준: 오른쪽 조준 스틱 우선 → 없으면 이동 방향 → 없으면 포인터(마우스).
+      const aim = aimStick.current;
+      if (aim.active && (aim.x || aim.y)) g.angle = Math.atan2(aim.y, aim.x);
+      else if (st.active && (st.x || st.y)) g.angle = Math.atan2(st.y, st.x);
+      else if (pointer.current.active)
         g.angle = Math.atan2(
           pointer.current.y * scale + c.y - g.y,
           pointer.current.x * scale + c.x - g.x,
         );
-      const k = keys.current;
-      g.update(
-        dt,
-        Number(k.has('KeyD') || k.has('ArrowRight')) -
-          Number(k.has('KeyA') || k.has('ArrowLeft')),
-        Number(k.has('KeyS') || k.has('ArrowDown')) -
-          Number(k.has('KeyW') || k.has('ArrowUp')),
-        worldW,
-        worldH,
-      );
+      g.update(dt, mx, my, worldW, worldH);
       ctx.save();
       ctx.scale(1 / scale, 1 / scale);
       render(ctx, g, worldW, worldH, floor, now / 1000);
@@ -521,6 +590,9 @@ export default function Home() {
                 <button className="ghost-button" onClick={openRanking}>
                   <Trophy size={18} /> 랭킹 보기
                 </button>
+                <button className="ghost-button" onClick={() => setHofOpen(true)}>
+                  <Crown size={18} /> 명예의 전당
+                </button>
               </div>
               <div className="controls">
                 <div>
@@ -643,6 +715,47 @@ export default function Home() {
                 {event}
               </div>
             )}
+            {isTouch && view.phase === 'playing' && (
+              <>
+                <div
+                  className="touch-stick move"
+                  {...moveStickHandlers}
+                  onPointerCancel={moveStickHandlers.onPointerUp}
+                >
+                  <span className="touch-stick-label">이동</span>
+                  <div
+                    className="touch-knob"
+                    style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+                  />
+                </div>
+                <div
+                  className="touch-stick aim"
+                  {...aimStickHandlers}
+                  onPointerCancel={aimStickHandlers.onPointerUp}
+                >
+                  <span className="touch-stick-label">조준</span>
+                  <div
+                    className="touch-knob"
+                    style={{
+                      transform: `translate(${aimKnob.x}px, ${aimKnob.y}px)`,
+                    }}
+                  />
+                </div>
+                <div className="touch-zoom">
+                  <span>확대</span>
+                  <input
+                    type="range"
+                    min={80}
+                    max={200}
+                    step={5}
+                    value={range}
+                    onChange={(e) => changeRange(Number(e.target.value))}
+                    aria-label="화면 확대/축소"
+                  />
+                  <span>축소</span>
+                </div>
+              </>
+            )}
           </>
         )}
       </section>
@@ -681,17 +794,24 @@ export default function Home() {
               <div className="upgrade-grid">
                 {view.choices.map((u, i) => {
                   const Icon = icons[u.icon] || Heart;
+                  const rar = RARITIES[u.rarity] ?? RARITIES[0];
                   return (
                     <button
                       className={`upgrade-card ${u.kind === '새 무기' ? 'new-weapon' : ''}`}
+                      style={{
+                        borderColor: rar.color,
+                        boxShadow: `0 0 22px ${rar.color}33, 0 12px 30px #0006`,
+                      }}
                       onClick={() => choose(u.id)}
                       key={u.id}
                     >
                       <div className="card-top">
-                        <span>{u.kind}</span>
+                        <span style={{ color: rar.color, fontWeight: 700 }}>
+                          {rar.name} · {u.kind}
+                        </span>
                         <small>0{i + 1}</small>
                       </div>
-                      <Icon size={32} strokeWidth={1.5} />
+                      <Icon size={32} strokeWidth={1.5} style={{ color: rar.color }} />
                       <strong>{u.name}</strong>
                       <p>{u.desc}</p>
                       <span className="card-select">
@@ -715,9 +835,14 @@ export default function Home() {
                 전투가 일시정지되었습니다. 준비되면 계속하세요.
               </DialogDescription>
               <div className="pause-time">{formatTime(view.time)}</div>
-              <button className="start-button" onClick={pause}>
-                계속 생존하기 <Play size={18} />
-              </button>
+              <div className="start-actions">
+                <button className="start-button" onClick={pause}>
+                  계속 생존하기 <Play size={18} />
+                </button>
+                <button className="ghost-button danger" onClick={surrender}>
+                  <Skull size={18} /> 송신 종료 (기록 남기고 나가기)
+                </button>
+              </div>
               <div className="pause-controls">
                 WASD 이동 · 마우스 조준 · 자동 사격
               </div>
@@ -761,6 +886,9 @@ export default function Home() {
                 <button className="ghost-button" onClick={openRanking}>
                   <Trophy size={18} /> 랭킹 보기
                 </button>
+                <button className="ghost-button" onClick={() => setHofOpen(true)}>
+                  <Crown size={18} /> 명예의 전당
+                </button>
               </div>
             </>
           )}
@@ -773,7 +901,7 @@ export default function Home() {
         }}
       >
         <DialogContent showCloseButton={false} className="game-dialog ranking-dialog">
-          <div className="dialog-eyebrow">명예의 전당 · 생존 기록</div>
+          <div className="dialog-eyebrow">생존 기록 · 리더보드</div>
           <DialogTitle className="dialog-title">
             <Trophy size={22} /> 생존자 랭킹
           </DialogTitle>
@@ -801,6 +929,34 @@ export default function Home() {
             </ol>
           )}
           <button className="start-button" onClick={() => setRankOpen(false)}>
+            닫기
+          </button>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={hofOpen}
+        onOpenChange={(open) => {
+          if (!open) setHofOpen(false);
+        }}
+      >
+        <DialogContent showCloseButton={false} className="game-dialog ranking-dialog">
+          <div className="dialog-eyebrow">전설로 남은 생존자</div>
+          <DialogTitle className="dialog-title">
+            <Crown size={22} /> 명예의 전당
+          </DialogTitle>
+          <DialogDescription>
+            함선의 역사에 이름을 새긴 이들.
+          </DialogDescription>
+          <ul className="hof-list">
+            <li className="hof-entry">
+              <Crown className="hof-crown" size={30} />
+              <div className="hof-body">
+                <strong className="hof-name">통킴</strong>
+                <span className="hof-title">처음으로 끝까지 간자.</span>
+              </div>
+            </li>
+          </ul>
+          <button className="start-button" onClick={() => setHofOpen(false)}>
             닫기
           </button>
         </DialogContent>

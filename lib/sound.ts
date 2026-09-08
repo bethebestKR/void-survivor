@@ -20,7 +20,7 @@ export class Sound {
     const t = c.currentTime;
     const master = c.createGain();
     master.gain.setValueAtTime(0.0001, t);
-    master.gain.exponentialRampToValueAtTime(0.16, t + 3);
+    master.gain.exponentialRampToValueAtTime(0.06, t + 3);
     master.connect(c.destination);
     // 저역 드론: 살짝 어긋난 두 오실레이터를 로우패스 필터로 통과시켜 불안한 우주선 배경음을 만든다.
     const filter = c.createBiquadFilter();
