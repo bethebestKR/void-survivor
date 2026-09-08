@@ -27,6 +27,7 @@ import {
 import { Game, WEAPONS, type WeaponId } from '@/lib/game';
 import { render, camera } from '@/lib/render';
 import { Sound } from '@/lib/sound';
+import { Slider } from '@/components/ui/slider';
 const formatTime = (s: number) =>
   `${Math.floor(s / 60)
     .toString()
@@ -63,6 +64,18 @@ export default function Home() {
     sound = useRef<Sound | null>(null),
     keys = useRef(new Set<string>()),
     pointer = useRef({ x: 0, y: 0, active: false });
+  const viewRange = useRef(1);
+  const [range, setRange] = useState(100);
+  const changeRange = (value: number | readonly number[]) => {
+    const raw = typeof value === 'number' ? value : value[0];
+    const next = Math.max(80, Math.min(140, raw));
+    if (!Number.isFinite(next)) return;
+    viewRange.current = next / 100;
+    setRange(next);
+    try {
+      localStorage.setItem('void-survivor-view', String(next));
+    } catch {}
+  };
   const [view, setView] = useState(() => new Game().snapshot()),
     [muted, setMuted] = useState(false),
     [best, setBest] = useState(0),
@@ -113,6 +126,11 @@ export default function Home() {
     try {
       savedBest = Number(localStorage.getItem('void-survivor-best')) || 0;
       setBest(savedBest);
+      const savedRange = Number(localStorage.getItem('void-survivor-view'));
+      if (savedRange >= 80 && savedRange <= 140) {
+        viewRange.current = savedRange / 100;
+        setRange(savedRange);
+      }
     } catch {}
     const resize = () => {
       const box = node.getBoundingClientRect();
@@ -127,6 +145,12 @@ export default function Home() {
     observer.observe(node);
     resize();
     const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[data-slot=slider]') &&
+        e.code.startsWith('Arrow')
+      )
+        return;
       if (
         [
           'KeyW',
@@ -171,11 +195,14 @@ export default function Home() {
       g = game.current!;
       const dt = Math.min(0.04, (now - last) / 1000);
       last = now;
-      const c = camera(g, w, h);
+      const scale = viewRange.current;
+      const worldW = w * scale,
+        worldH = h * scale;
+      const c = camera(g, worldW, worldH);
       if (pointer.current.active)
         g.angle = Math.atan2(
-          pointer.current.y + c.y - g.y,
-          pointer.current.x + c.x - g.x,
+          pointer.current.y * scale + c.y - g.y,
+          pointer.current.x * scale + c.x - g.x,
         );
       const k = keys.current;
       g.update(
@@ -184,10 +211,13 @@ export default function Home() {
           Number(k.has('KeyA') || k.has('ArrowLeft')),
         Number(k.has('KeyS') || k.has('ArrowDown')) -
           Number(k.has('KeyW') || k.has('ArrowUp')),
-        w,
-        h,
+        worldW,
+        worldH,
       );
-      render(ctx, g, w, h, floor, now / 1000);
+      ctx.save();
+      ctx.scale(1 / scale, 1 / scale);
+      render(ctx, g, worldW, worldH, floor, now / 1000);
+      ctx.restore();
       if (g.phase === 'playing' && pointer.current.active) {
         const p = pointer.current;
         ctx.strokeStyle = '#d6e8c5';
@@ -300,6 +330,27 @@ export default function Home() {
           USCSS EREBUS <i /> 격리 구역 07
         </span>
         <div className="top-actions">
+          <div className="view-control">
+            <label id="view-range-label">
+              시야 <output>{range}%</output>
+            </label>
+            <Slider
+              aria-labelledby="view-range-label"
+              min={80}
+              max={140}
+              step={5}
+              value={[range]}
+              onValueChange={changeRange}
+            />
+            <button
+              className="view-reset"
+              onClick={() => changeRange(100)}
+              title="기본 시야로 복원"
+              aria-label="기본 시야 100%로 복원"
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
           {playing && (
             <button
               className="icon-button"

@@ -784,3 +784,69 @@ footer {
     font-size: 12px;
   }
 }
+.view-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 250px;
+  margin-right: 12px;
+}
+.view-control label {
+  font-size: 12px;
+  color: #a9bdb1;
+  white-space: nowrap;
+}
+.view-control output {
+  display: inline-block;
+  width: 38px;
+  font: 12px monospace;
+  margin-left: 5px;
+  color: #d3e4d6;
+}
+.view-control [data-slot='slider'] {
+  min-width: 80px;
+  flex: 1;
+}
+.view-control [data-slot='slider-thumb'] {
+  width: 14px;
+  height: 14px;
+}
+.view-reset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: #99b5a6;
+  padding: 6px;
+}
+.view-reset:hover {
+  color: #e3f7e8;
+}
+@media (max-width: 800px) {
+  .ship-name {
+    display: none;
+  }
+  .view-control {
+    width: 210px;
+    margin-right: 4px;
+    gap: 8px;
+  }
+}
+@media (max-width: 430px) {
+  .view-control {
+    width: 170px;
+  }
+  .view-control label {
+    font-size: 11px;
+  }
+  .view-control output {
+    width: 32px;
+  }
+  .top-actions {
+    gap: 5px;
+  }
+  .icon-button {
+    width: 32px;
+  }
+}
