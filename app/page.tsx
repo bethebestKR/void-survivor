@@ -24,6 +24,7 @@ import {
   Crown,
   Bomb,
   CircleDot,
+  ScrollText,
 } from 'lucide-react';
 import {
   Dialog,
@@ -40,6 +41,17 @@ const formatTime = (s: number) =>
     .padStart(2, '0')}:${Math.floor(s % 60)
     .toString()
     .padStart(2, '0')}`;
+// 패치노트: 최신 항목을 맨 위에 추가한다.
+const PATCH_NOTES: { date: string; title: string; items: string[] }[] = [
+  {
+    date: '2026-09-08',
+    title: '근접 사격 사각지대 수정',
+    items: [
+      '이속이 더 빠른 적이 몸에 붙었을 때 총알이 맞지 않던 문제 수정. 총알 명중 판정을 총구가 아닌 플레이어 중심에서부터 시작하도록 바꿔, 조준 방향과 무관하게 몸에 겹친 적도 명중합니다. (연출상 총알은 총구에서 그대로 발사)',
+      '시작 화면 오른쪽에 패치노트 패널 추가.',
+    ],
+  },
+];
 const icons: Record<string, typeof Target> = {
   rifle: Crosshair,
   shotgun: Flame,
@@ -113,6 +125,7 @@ export default function Home() {
   const [nickname, setNickname] = useState(''),
     [rankOpen, setRankOpen] = useState(false),
     [hofOpen, setHofOpen] = useState(false),
+    [patchOpen, setPatchOpen] = useState(false),
     [isTouch, setIsTouch] = useState(false), // 터치(모바일) 기기 여부
     [knob, setKnob] = useState({ x: 0, y: 0 }), // 이동 조이스틱 노브 위치
     [aimKnob, setAimKnob] = useState({ x: 0, y: 0 }), // 조준 조이스틱 노브 위치
@@ -620,6 +633,14 @@ export default function Home() {
                 PC에서 키보드와 마우스로 플레이하세요.
               </p>
             </div>
+            <button
+              className="patch-tab"
+              onClick={() => setPatchOpen(true)}
+              aria-label="패치노트 열기"
+            >
+              <ScrollText size={18} />
+              <span>패치노트</span>
+            </button>
             <div className="sector-mark">
               07<span>CONTAINMENT DECK</span>
             </div>
@@ -957,6 +978,38 @@ export default function Home() {
             </li>
           </ul>
           <button className="start-button" onClick={() => setHofOpen(false)}>
+            닫기
+          </button>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={patchOpen}
+        onOpenChange={(open) => {
+          if (!open) setPatchOpen(false);
+        }}
+      >
+        <DialogContent showCloseButton={false} className="game-dialog ranking-dialog">
+          <div className="dialog-eyebrow">업데이트 기록</div>
+          <DialogTitle className="dialog-title">
+            <ScrollText size={22} /> 패치노트
+          </DialogTitle>
+          <DialogDescription>최근 변경 사항입니다.</DialogDescription>
+          <ul className="patch-list">
+            {PATCH_NOTES.map((p) => (
+              <li key={p.date} className="patch-entry">
+                <div className="patch-head">
+                  <strong className="patch-title">{p.title}</strong>
+                  <span className="patch-date">{p.date}</span>
+                </div>
+                <ul className="patch-items">
+                  {p.items.map((it, i) => (
+                    <li key={i}>{it}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          <button className="start-button" onClick={() => setPatchOpen(false)}>
             닫기
           </button>
         </DialogContent>

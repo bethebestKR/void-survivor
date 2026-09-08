@@ -35,6 +35,10 @@ export type Bullet = {
   pierce: number;
   hit: Set<number>;
   blast?: number; // 설정 시 착탄/소멸 지점에서 반경 폭발(광역)
+  // 발사 원점(플레이어/드론 중심). 첫 충돌 프레임에만 이 지점부터 판정선을 시작해
+  // 총구와 몸 사이에 겹쳐 붙은 적도 맞게 한다. 연출용 좌표(x,y)는 총구 그대로.
+  sx?: number;
+  sy?: number;
 };
 export type Gem = { x: number; y: number; value: number; age: number };
 export type Crate = { x: number; y: number; age: number };
@@ -435,6 +439,8 @@ export class Game {
     y = this.y,
   ) {
     this.bullets.push({
+      // 연출: 총알은 총구(23px 앞)에서 나가는 것처럼 그린다. 근접 명중은 아래 sx/sy가
+      // 몸 중심부터 판정하므로, 몸에 붙은 적도 조준 방향과 무관하게 맞는다.
       x: x + Math.cos(angle) * 23,
       y: y + Math.sin(angle) * 23,
       vx: Math.cos(angle) * speed,
@@ -445,6 +451,8 @@ export class Game {
       color,
       pierce,
       hit: new Set(),
+      sx: x,
+      sy: y,
     });
   }
   grantXp(value: number) {
@@ -773,6 +781,8 @@ export class Game {
         pierce: 0,
         hit: new Set(),
         blast: 72 + bazooka * 14,
+        sx: this.x,
+        sy: this.y,
       });
       this.sound('shotgun');
     }
@@ -863,19 +873,24 @@ export class Game {
     for (const b of this.bullets) {
       const nx = b.x + b.vx * dt,
         ny = b.y + b.vy * dt;
+      // 판정선 시작점: 첫 프레임엔 발사 원점(몸 중심)까지 뒤로 늘려 총구~몸 사이에
+      // 겹친 적도 잡는다. 이후 프레임은 총알 현재 위치. (연출 좌표 b.x/b.y는 총구 유지)
+      const ox = b.sx ?? b.x,
+        oy = b.sy ?? b.y;
+      b.sx = b.sy = undefined;
       for (
-        let gx = Math.floor((Math.min(b.x, nx) - 50) / 80);
-        gx <= Math.floor((Math.max(b.x, nx) + 50) / 80) && b.life > 0;
+        let gx = Math.floor((Math.min(ox, nx) - 50) / 80);
+        gx <= Math.floor((Math.max(ox, nx) + 50) / 80) && b.life > 0;
         gx++
       )
         for (
-          let gy = Math.floor((Math.min(b.y, ny) - 50) / 80);
-          gy <= Math.floor((Math.max(b.y, ny) + 50) / 80) && b.life > 0;
+          let gy = Math.floor((Math.min(oy, ny) - 50) / 80);
+          gy <= Math.floor((Math.max(oy, ny) + 50) / 80) && b.life > 0;
           gy++
         )
           for (const e of grid.get(`${gx},${gy}`) || []) {
             if (e.hp <= 0 || b.hit.has(e.id)) continue;
-            if (segmentDistance(e.x, e.y, b.x, b.y, nx, ny) < e.r + b.r) {
+            if (segmentDistance(e.x, e.y, ox, oy, nx, ny) < e.r + b.r) {
               if (b.blast) {
                 this.blast(b.x, b.y, b.blast, b.damage, b.color);
                 b.blast = 0;

@@ -859,6 +859,91 @@ footer {
   color: #d9c48a;
   font-style: italic;
 }
+/* 시작 화면 오른쪽 가장자리에 세로로 붙는 패치노트 탭 */
+.patch-tab {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  writing-mode: vertical-rl;
+  background: #131d1ad9;
+  border: 1px solid #3a5247;
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+  color: #a9c0b3;
+  font-size: 13px;
+  letter-spacing: 3px;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+  transition: background 0.15s, color 0.15s;
+}
+.patch-tab:hover {
+  background: #1a2a25;
+  color: #e6f0e6;
+}
+.patch-tab svg {
+  transform: rotate(90deg);
+}
+.patch-list {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.patch-entry {
+  padding: 14px 16px;
+  background: #141d1a;
+  border: 1px solid #2c3d37;
+  border-radius: 6px;
+}
+.patch-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.patch-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #e6f0e6;
+}
+.patch-date {
+  font: 11px monospace;
+  letter-spacing: 1px;
+  color: #6a8580;
+  flex-shrink: 0;
+}
+.patch-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.patch-items li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #b7c9be;
+}
+.patch-items li::before {
+  content: '·';
+  position: absolute;
+  left: 3px;
+  color: #6a8580;
+}
 /* 모바일 전용 트윈 조이스틱 (왼쪽 이동 · 오른쪽 조준) */
 .touch-stick {
   position: absolute;
