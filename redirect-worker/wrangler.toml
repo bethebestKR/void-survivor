@@ -1,0 +1,5 @@
+# 옛 워커(sites-project)를 "서버 이전 안내" 페이지로 교체하기 위한 설정.
+# 게임 본체는 void-survivor 워커로 이전했다.
+name = "sites-project"
+main = "worker.js"
+compatibility_date = "2026-05-15"

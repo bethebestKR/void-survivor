@@ -8,6 +8,34 @@
       "when": 1788829612381,
       "tag": "0000_nasty_eternals",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1788947926258,
+      "tag": "0001_long_talisman",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1788949645803,
+      "tag": "0002_dazzling_marvel_boy",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1788950350190,
+      "tag": "0003_jittery_electro",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1789081540983,
+      "tag": "0004_fixed_kitty_pryde",
+      "breakpoints": true
     }
   ]
 }
