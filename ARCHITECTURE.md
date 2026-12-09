@@ -11,6 +11,31 @@ is. Every claim below is grounded in a real `file:line`.
 > Verification status: last code-verify pass (tsc + oxlint) was clean — no exceptions,
 > numerically sane, all features firing, 0 known bugs.
 
+> **⚠ 최신화 기준 (2026-12-09):** 본문의 `file:line` 번호와 세부 서술은 **시즌 3 시점**에 작성되었다.
+> 이후 시즌 4에서 코드가 늘어 줄 번호는 어긋날 수 있다(심볼 이름으로 검색할 것). 시즌 4 변경점은 바로 아래 §0에 요약.
+
+## 0. 시즌 4 변경 요약 & 이어서 개발하기
+
+**시즌 4(2026-09-11)에서 바뀐 것**
+- 현재 시즌: `CURRENT_SEASON = 4` (`app/api/ranking/route.ts`). 배지·타이틀·리더보드 문구도 시즌 4.
+- **난이도 모드:** `Difficulty = 'easy' | 'hard'`, 수치는 `DIFFICULTY` 맵(`lib/game.ts`). `new Game(rng, difficulty)`. 시작 화면에서 선택해 localStorage `void-survivor-difficulty`에 저장.
+  `scores.difficulty` 컬럼(마이그레이션 `drizzle/0004_*.sql`, 과거 기록은 `'normal'`)으로 랭킹을 난이도별로 집계. `GET /api/ranking?season=4&difficulty=hard`.
+- 신규 무기 `satellite`(궤도 위성포), `barrier`(반사 방벽) → 무기 총 18종. 신규 특성 `dodge`(위상 회피), `magazine`(확장 탄창) → 특성 총 17종.
+- 신규 적 `t=10` 방패병, `t=11` 광란 유도체(시즌 3 핫픽스). 힐팩·보스 보급 상자·리롤(시즌 3 핫픽스).
+- 후반: 5분 정예 군단, 한랭 폭격 6분부터, 7분 대규모 습격.
+- 운영 주소 **https://void-survivor.vtr1844.workers.dev** (워커 이름 변경). 옛 `sites-project` 워커는 `redirect-worker/` + `deploy-old-notice.sh`로 이전 안내 페이지를 띄운다.
+- 미구현 아이디어 백로그: `SEASON4_IDEAS.md`.
+
+**다른 컴퓨터에서 이어서 개발하기**
+1. `git clone` → `npm install` → **`npm run db:setup`**(로컬 D1 테이블 생성, 한 번만) → `npm run dev`.
+2. 배포하려면 같은 Cloudflare 계정으로 `npx wrangler login` 후 **`bash deploy-cf.sh`**. `./deploy-cf.sh`가 실행 권한 문제로 안 될 수 있으니 반드시 `bash`를 붙인다. 원격 스키마는 스크립트가 자동으로 적용한다.
+   배포는 실서비스에 바로 반영되므로 AI 에이전트에게 맡기지 말고 사람이 직접 실행한다.
+3. `ADMIN_TOKEN`은 Cloudflare 시크릿에만 저장돼 있다. 값을 잊었다면 `npx wrangler secret put ADMIN_TOKEN`으로 새로 설정한다.
+4. 패치노트: `app/page.tsx`의 `PATCH_NOTES` **맨 위**에 `{date,title,items}`를 추가한다(최신순). DB로 옮기는 작업은 백로그.
+5. 새 시즌 체크리스트: `CURRENT_SEASON` +1 → `app/page.tsx` 배지·리더보드 문구·시즌 토글 → `app/layout.tsx` 타이틀·OG → 패치노트 → 배포.
+6. 테스트: 시즌 1 시점의 시뮬레이션 테스트는 당시 코드 스냅샷 기준이라 저장소에 넣지 않았다. 현재 검증은 `npx tsc --noEmit` + 수동 플레이. 회귀 테스트를 다시 만드는 것이 백로그.
+7. 원격 DB 직접 조회 예: `npx wrangler d1 execute void-survivor-db --remote --command "SELECT COUNT(*) FROM scores"`.
+
 ---
 
 ## 1. Overview & stack
@@ -37,12 +62,13 @@ Path aliases: `@/` → repo root (used as `@/lib/game`, `@/components/ui/dialog`
 | `lib/utils.ts` | `cn()` tailwind-merge helper (shadcn boilerplate). |
 | `app/page.tsx` (1303 lines) | **React UI + RAF game loop + HUD + all dialogs.** Owns input, canvas, `PATCH_NOTES`, dex data, network calls. |
 | `app/globals.css` | All styling incl. `.game-shell`, `.hud`, `.upgrade-card`, `.touch-stick`, start screen, season toggle. |
-| `app/layout.tsx` | Root HTML, metadata/title (`시즌 3`), forces dark. |
+| `app/layout.tsx` | Root HTML, metadata/title (`시즌 4`), forces dark. |
 | `app/api/ranking/route.ts` | Leaderboard GET/POST. Holds `CURRENT_SEASON`. |
 | `app/api/picks/route.ts` | Batch-insert trait/weapon pick logs (balance analytics). |
 | `app/api/settings/route.ts` | Key-value site text (emperor tribute). ADMIN_TOKEN-gated POST. |
 | `db/schema.ts` | Drizzle tables: `scores`, `picks`, `settings`. |
-| `drizzle/0000..0003_*.sql` + `meta/` | Migrations (see §9). |
+| `drizzle/0000..0004_*.sql` + `meta/` | Migrations (see §9). 0004 = scores.difficulty |
+| `scripts/setup-local-db.sh` | `npm run db:setup` — 로컬 D1에 마이그레이션 일괄 적용(멱등). |
 | `drizzle.config.ts` | Drizzle-kit config (sqlite, schema→`./drizzle`). |
 | `deploy-cf.sh` | Prod deploy: build + inject D1 id + `migrate-cf.sh` + `wrangler deploy`. |
 | `migrate-cf.sh` | Idempotent remote schema apply (picks/settings/season). |
@@ -294,7 +320,7 @@ Three D1 tables (`db/schema.ts`), binding name `DB`.
 ### `scores` (`db/schema.ts:3`)
 `id, name, seconds, kills, level, season (default 2), created_at`. Indices for ranking and per-season ranking.
 - **`app/api/ranking/route.ts`**
-  - `CURRENT_SEASON = 3` (`:17`) — the season-reset lever (see below). (The schema default is 2 to backfill pre-migration rows into "season 2".)
+  - `CURRENT_SEASON = 4` (`:17`) — the season-reset lever (see below). (The schema default is 2 to backfill pre-migration rows into "season 2".)
   - `GET` (`:42`): top 20 by `seconds DESC` for a season (`?season=2` reads archived seasons; default current).
   - `POST` (`:55`): validates name (≤16 chars, default `익명 생존자`) and `seconds ≤ 86400`, inserts with `CURRENT_SEASON`, returns refreshed top-20 + the submitter's rank.
 
@@ -325,17 +351,19 @@ the new season; old seasons stay queryable via `?season=N` (surfaced by the in-a
 3. **Calls `bash migrate-cf.sh`** to apply the remote schema idempotently (before deploy).
 4. `npx wrangler deploy`.
 
-Prod URL: `https://sites-project.vtr1844.workers.dev`. Requires a prior `npx wrangler login`.
+Prod URL: `https://void-survivor.vtr1844.workers.dev` (2026-09-11 워커 이름 변경, 옛 sites-project 주소는 이전 안내 페이지). Requires a prior `npx wrangler login`.
 
 ### `migrate-cf.sh` — idempotent remote schema apply
 Runs `npx wrangler d1 execute void-survivor-db --remote --yes --command "…"` for each piece, so it is
-safe to run standalone or repeatedly:
+safe to run standalone or repeatedly (`D1_LOCAL=1 bash migrate-cf.sh` applies the same to the local DB for testing):
+- `CREATE TABLE IF NOT EXISTS scores (…)` + ranking index — 새(빈) DB에 배포할 때를 위해 추가(기존 DB에선 no-op).
 - `CREATE TABLE IF NOT EXISTS picks (…)` + `CREATE INDEX IF NOT EXISTS picks_pick_idx …`.
 - `CREATE TABLE IF NOT EXISTS settings (…)`.
+- `ALTER TABLE scores ADD COLUMN difficulty …` (시즌 4, guarded) + `scores_mode_idx`.
 - `ALTER TABLE scores ADD COLUMN season INTEGER NOT NULL DEFAULT 2` (guarded — if the column already exists it prints "already exists — skipped" and continues) + `CREATE INDEX IF NOT EXISTS scores_season_idx …`.
 
 This replaces the earlier manual `wrangler d1 execute --file=drizzle/000N…` steps; you no longer run
-those by hand. The `drizzle/0000..0003_*.sql` files remain the schema source of truth for
+those by hand. The `drizzle/0000..0004_*.sql` files remain the schema source of truth for
 `drizzle-kit`. To generate a new migration after editing `db/schema.ts`: `npx drizzle-kit generate`.
 
 Local dev applies migrations against `.wrangler/state/v3/d1/` automatically.
