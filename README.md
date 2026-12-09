@@ -187,15 +187,32 @@ migrate-cf.sh    멱등(idempotent) 원격 스키마 적용
 
 ---
 
-## 로컬 실행
+## 로컬에서 실행하기
+
+**필요한 것:** Node.js 22.13 이상, npm. Cloudflare 계정 없이도 로컬 실행은 돼요.
 
 ```bash
-npm install
-npm run dev        # http://localhost:3000 (로컬 D1은 .wrangler/ 아래에 생성)
-npm run build
+git clone https://github.com/bethebestKR/void-survivor.git
+cd void-survivor
+npm install          # install-scripts 경고가 떠도 실행에는 문제없음
+npm run db:setup     # 로컬 DB(랭킹·설정 테이블) 생성 — 처음 한 번만
+npm run dev          # → http://localhost:3000
 ```
 
-배포(Cloudflare 계정 필요): `npx wrangler login` 후 `bash deploy-cf.sh`
+- `npm run db:setup`을 건너뛰어도 게임은 실행돼요. 다만 랭킹 저장과 조회가 `no such table` 오류로 실패해요.
+- 로컬 DB는 `.wrangler/state/` 아래 SQLite 파일이에요. 초기화하려면 이 폴더를 지우고 `npm run db:setup`을 다시 실행하세요.
+- 기타 명령: `npm run build`(프로덕션 빌드), `npx tsc --noEmit`(타입 체크), `npm run lint`
+
+### 내 Cloudflare 계정에 배포하기 (무료 티어)
+
+```bash
+npx wrangler login
+npx wrangler d1 create void-survivor-db              # 출력된 database_id 복사
+D1_DATABASE_ID=<복사한 id> bash deploy-cf.sh          # 빌드 → 원격 테이블 생성 → 배포
+```
+
+- 배포 주소는 `https://void-survivor.<내 계정 서브도메인>.workers.dev`예요.
+- 시작 화면 문구를 배포 없이 바꾸려면 `npx wrangler secret put ADMIN_TOKEN`으로 토큰을 설정하고 `/api/settings`에 POST하세요. 자세한 방법은 [ARCHITECTURE.md](ARCHITECTURE.md) §8에 있어요.
 
 ## 백로그
 

@@ -10,7 +10,8 @@
     "build": "vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "db:setup": "bash scripts/setup-local-db.sh"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
